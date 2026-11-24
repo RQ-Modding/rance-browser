@@ -80,7 +80,7 @@ jobs:
       - name: Package
         run: |
           pkg=RanceBrowser
-          mkdir -p $pkg/licenses/imgui $pkg/licenses/cimgui $pkg/licenses/cglm
+          mkdir -p $pkg/licenses/imgui $pkg/licenses/cimgui $pkg/licenses/cglm $pkg/licenses/cJSON
           cp build/rance-browser.exe README.md CHANGELOG.md CREDITS.md COPYING $pkg/
           cp -r /ucrt64/share/licenses/. $pkg/licenses/
           # MSYS2 installs no license file for libvorbis and LAME, linked in through libsndfile.
@@ -88,6 +88,8 @@ jobs:
           cp third_party/cimgui/imgui/LICENSE.txt $pkg/licenses/imgui/
           cp third_party/cimgui/LICENSE $pkg/licenses/cimgui/
           cp subprojects/cglm/LICENSE $pkg/licenses/cglm/
+          # cJSON's MIT notice is the comment at the top of its source.
+          sed -n '1,/\*\//p' src/core/cJSON.c > $pkg/licenses/cJSON/LICENSE
           cd $pkg && zip -r -9 ../RanceBrowser-${{ steps.version.outputs.version }}-windows.zip . && cd ..
           # The release's text: every CHANGELOG section since the last release, from the
           # repository's tags (a version never released on its own goes out with the next one).

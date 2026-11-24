@@ -2,6 +2,11 @@
 
 Each version, newest first. A version in RQ MOD's package is named in RQ MOD's own CHANGELOG.
 
+## 1.4.1 (not released)
+
+- The release zip carries cJSON's MIT notice (`licenses/cJSON/LICENSE`, from the top of
+  `src/core/cJSON.c`), as it carries every other library's; before, only CREDITS.md named cJSON.
+
 ## 1.4.0 (2026-11-23)
 
 Four more games with profiles: Sengoku Rance, Rance 01, Rance 02 and Rance 03, each with English

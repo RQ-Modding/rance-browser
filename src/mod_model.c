@@ -305,6 +305,55 @@ void mod_model_monster_line(const struct mod_model *m, int base, double scale, c
 	snprintf(out, n, LUA_MONSTER_FILE, id, base, file, extra);
 }
 
+static bool same_ascii(const char *a, const char *b)
+{
+	for (; *a && *b; a++, b++) {
+		char ca = *a >= 'A' && *a <= 'Z' ? *a + 32 : *a, cb = *b >= 'A' && *b <= 'Z' ? *b + 32 : *b;
+		if (ca != cb)
+			return false;
+	}
+	return *a == *b;
+}
+
+/* What a look of the file plays when rq.dungeon.look names no motions, as RQ MOD picks it: the
+ * animations named "idle" and "touch" in any case, else for the idle the file's only animation when
+ * it is not the touch; -1 for none. */
+static void look_defaults(const struct mod_model *m, int *idle, int *touch)
+{
+	*idle = *touch = -1;
+	for (int i = 0; i < m->nanims; i++) {
+		if (*idle < 0 && same_ascii(m->anim_names[i], "idle"))
+			*idle = i;
+		if (*touch < 0 && same_ascii(m->anim_names[i], "touch"))
+			*touch = i;
+	}
+	if (*idle < 0 && m->nanims == 1 && *touch != 0)
+		*idle = 0;
+}
+
+void mod_model_look_line(const struct mod_model *m, char *out, size_t n)
+{
+	char id[128], file[700], extra[800] = "";
+	mod_model_id(m, id, sizeof id);
+	lua_text(m->name, file, sizeof file);
+	/* RQ MOD's own choice, else the line names the one a fight would play as the monster's idle, or
+	 * the first */
+	int idle, touch;
+	look_defaults(m, &idle, &touch);
+	if (idle < 0 && m->nanims > 0) {
+		int pick = m->moment[MOMENT_IDLE] >= 0 ? m->moment[MOMENT_IDLE] : 0;
+		if (pick == touch)
+			pick = touch == 0 && m->nanims > 1 ? 1 : -1;
+		if (pick >= 0) {
+			char name[600], entry[700];
+			lua_text(m->anim_names[pick], name, sizeof name);
+			snprintf(entry, sizeof entry, LUA_LOOK_MOTION, "idle", name);
+			snprintf(extra, sizeof extra, LUA_LOOK_MOTIONS, entry);
+		}
+	}
+	snprintf(out, n, LUA_DUNGEON_LOOK, id, file, extra);
+}
+
 /* ---- --check-model ---- */
 
 static bool open_gl(SDL_Window **win, SDL_GLContext *gl, char *why, size_t n)
@@ -465,6 +514,37 @@ static bool print_monster(const struct mod_model *m, cJSON *o)
 	return ready;
 }
 
+/* "as a look: ..." lines: what a look of the file plays on a quest's map when rq.dungeon.look names
+ * no motions. A look needs no animation, so nothing here is an error. */
+static void print_look(const struct mod_model *m, cJSON *o)
+{
+	int idle, touch;
+	look_defaults(m, &idle, &touch);
+	cJSON *lo = cJSON_AddObjectToObject(o, "look");
+	if (idle >= 0)
+		cJSON_AddStringToObject(lo, "idle", m->anim_names[idle]);
+	else
+		cJSON_AddNullToObject(lo, "idle");
+	if (touch >= 0)
+		cJSON_AddStringToObject(lo, "touch", m->anim_names[touch]);
+	else
+		cJSON_AddNullToObject(lo, "touch");
+	if (!m->nanims) {
+		printf("as a look: it stands still, and a step runs its function at once (the file has no animation)\n");
+		return;
+	}
+	if (idle >= 0)
+		printf("as a look: idle plays %s, round and round\n", m->anim_names[idle]);
+	else
+		printf("as a look: no animation named idle: it stands still unless rq.dungeon.look's motions names one\n");
+	if (touch >= 0)
+		printf("as a look: touch plays %s once when the party steps on it, before its function\n",
+		       m->anim_names[touch]);
+	else
+		printf("as a look: no animation named touch: a step runs its function at once unless rq.dungeon.look's "
+		       "motions names one\n");
+}
+
 int run_check_model(const char *dir, const char *file, const char *out_path)
 {
 	struct mod_model m;
@@ -508,6 +588,7 @@ int run_check_model(const char *dir, const char *file, const char *out_path)
 		}
 		print_facts(&m);
 		print_monster(&m, root);
+		print_look(&m, root);
 		cJSON *dj = cJSON_AddObjectToObject(root, "drawn");
 		if (!dir) {
 			cJSON_AddStringToObject(dj, "skipped", "no game folder");

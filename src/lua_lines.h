@@ -68,5 +68,13 @@
 #define LUA_MODEL_MOTIONS   ", motions = { %s }"
 /* rq.ModelMotions: a moment of a fight and the file's animation it plays */
 #define LUA_MODEL_MOTION    "%s = \"%s\""
+/* rq.dungeon.look(def): a look of a mod's own from its glTF file in the mod's folder, for its objects
+ * on a quest's map (the keys after file: LUA_LOOK_MOTIONS) */
+#define LUA_DUNGEON_LOOK    "rq.dungeon.look({ id = \"mymod:%s\", file = \"models/%s\"%s })"
+/* rq.LookDef: the file's animation the look plays as it stands, where none is named "idle" (motions:
+ * rq.LookMotions; the entry: LUA_LOOK_MOTION) */
+#define LUA_LOOK_MOTIONS    ", motions = { %s }"
+/* rq.LookMotions: the moment and the file's animation it plays */
+#define LUA_LOOK_MOTION     "%s = \"%s\""
 
 #endif

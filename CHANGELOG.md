@@ -15,10 +15,14 @@ export's files kept whole through Blender.
   holds, the animation each moment of a fight plays (by default the one named as the game names the
   motion, `taiki`, `kougeki`, `daikougeki`, `damage`, or ending in `_` and that name; each can be
   picked, and a missing big attack plays the attack), the game monster it is based on, which stands
-  beside it on a fight background as a fight of three sets them, its size, and RQ MOD's line for a
-  monster of a mod's own. The file is read again when it changes on disk, on the same animation.
+  beside it on a fight background as a fight of three sets them, its size, and RQ MOD's lines for a
+  monster of a mod's own and for the look of a mod's objects on a quest's map (`rq.dungeon.look`,
+  RQ MOD 2.73.0: the animation it plays as it stands named when RQ MOD would not take one by
+  itself). The file is read again when it changes on disk, on the same animation.
 - **`--check-model FILE`** prints the same check, `--out` writes it as JSON, and the exit code is 3
-  when RQ MOD would refuse the file; with the game found it also draws the model through every frame
+  when RQ MOD would refuse the file; its lines "as a monster" and "as a look" (`monster` and `look`
+  in the JSON) say what each moment plays by default, or what is missing for a monster (a look needs
+  no animation). With the game found it also draws the model through every frame
   of each animation, then in a fight. **`--shot 3d --model FILE`** draws a model file: `--motion`
   takes one of its animations or a moment (`idle`, `attack`, `big_attack`, `damage`, `none`), `--base`
   the game monster beside it (`none`: alone) and `--model-scale` its size.

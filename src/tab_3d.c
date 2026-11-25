@@ -2182,6 +2182,10 @@ static void right_file(void)
 		char line[2400];
 		mod_model_monster_line(f, T.base, T.fscale, T.anim, line, sizeof line);
 		ui_lua_line("file-model", line);
+		dim("The file as the look of a mod's own objects on a quest's map (rq.dungeon.place's look); an "
+		    "animation named \"touch\" plays when the party steps on one:");
+		mod_model_look_line(f, line, sizeof line);
+		ui_lua_line("file-look", line);
 	}
 	file_buttons();
 }

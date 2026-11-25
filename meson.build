@@ -9,7 +9,7 @@
 #                   with cimgui in it.
 # Its 3D view:      the static library rance_3d (src/core/3d), apart, on cglm (the option 3d).
 project('rance-browser', 'c', 'cpp',
-        version : '1.4.1',
+        version : '1.5.0',
         meson_version : '>= 0.59',
         default_options : ['c_std=c11', 'cpp_std=c++17', 'warning_level=1'])
 add_project_arguments('-D_DEFAULT_SOURCE', language : 'c')
@@ -137,10 +137,13 @@ if have_3d
          'src/core/3d/rb3d_export.c', 'src/core/3d/rb3d_textures.c', 'src/core/3d/parser.c',
          'src/core/3d/model.c', 'src/core/3d/mpr.c',
          'src/core/3d/collision.c', 'src/core/3d/reign.c', 'src/core/3d/renderer.c',
-         'src/core/3d/particle.c', 'src/core/3d/s3de.c', 'src/core/3d/rq_textures.c'] + rb3d_shaders,
+         'src/core/3d/particle.c', 'src/core/3d/s3de.c', 'src/core/3d/rq_textures.c',
+         'src/core/3d/rq_glb.c', 'src/core/3d/rb3d_roundtrip.c'] + rb3d_shaders,
         # -Wno-maybe-uninitialized: the later engines' effects (s3de.c) set vectors in a switch.
         c_args : c_warnings + ['-Wno-maybe-uninitialized'],
-        include_directories : include_directories('src/core/3d', 'src/core/3d/include', 'src/core'),
+        # cgltf (MIT, third_party/cgltf): a mod's glTF model, read as RQ MOD reads it (rq_glb.c).
+        include_directories : include_directories('src/core/3d', 'src/core/3d/include', 'src/core',
+                                                  'third_party/cgltf'),
         dependencies : [sdl2, gl, libm, png, libsys4_dep, cglm_proj.get_variable('cglm_dep')])
     rance_3d_dep = declare_dependency(
         link_with : rance_3d_lib,

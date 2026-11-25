@@ -10,11 +10,18 @@
  *       each to DIR\<Kind>\<folder>.glb, with DIR\export.json: what the browser wrote in each file
  *       and numbers from the engine's own code (rb3d_export_glb's report), for a checker that opens
  *       the files in Blender
+ *   rance-browser --roundtrip DIR (--select NAME | --kind chara|map|bg|etc[,...] | --all)
+ *       each through the export and back through RQ MOD's reader of a mod's model (rb3d_roundtrip),
+ *       compared with the game's own as the engine draws them, with DIR\roundtrip.json; the file of
+ *       a model that differs kept as DIR\<Kind>\<folder>.glb, and a drawing that differs as
+ *       <folder>-rest.png or <folder>-posed.png beside it (the game's, the file's, the pixels that
+ *       differ in red); with --from FROM, the file read back is FROM\<Kind>\<folder>.glb, the
+ *       export's as another program (Blender) wrote it again, compared loosely (rb3d_roundtrip)
  *   rance-browser --uv-map NAME OUT.png --select MODEL
  *   rance-browser --save-texture NAME OUT.png --select MODEL
  *
- * Exit 0 when every model asked for was written, 1 otherwise, 2 for a command line that does not
- * make sense. */
+ * Exit 0 when every model asked for was written (--roundtrip: came back the same), 1 otherwise, 2
+ * for a command line that does not make sense. */
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -118,6 +125,14 @@ int run_texture_file(const char *dir, const char *select, const char *name, cons
 	(void)name;
 	(void)out;
 	fprintf(stderr, APP_EXE ": --%s: this build has no 3D view\n", uv ? "uv-map" : "save-texture");
+	return 1;
+}
+
+int run_roundtrip(const char *dir, const struct export_args *a)
+{
+	(void)dir;
+	(void)a;
+	fprintf(stderr, APP_EXE ": --roundtrip: this build has no 3D view\n");
 	return 1;
 }
 
@@ -388,6 +403,177 @@ int run_export(const char *dir, const struct export_args *a)
 		printf("Exported %d of %d %s to %s\n", written, asked, asked == 1 ? "model" : "models", a->out);
 	fflush(stdout);
 	return written == asked && asked > 0 ? 0 : 1;
+}
+
+/* The kinds of the differences a round trip found, for its line on stderr. */
+static void differences_line(const cJSON *o, char *buf, size_t n)
+{
+	buf[0] = 0;
+	const cJSON *d = cJSON_GetObjectItemCaseSensitive(o, "differences"), *k;
+	cJSON_ArrayForEach(k, d) {
+		const cJSON *c = cJSON_GetObjectItemCaseSensitive(k, "count");
+		size_t len = strlen(buf);
+		snprintf(buf + len, n - len, "%s%s (%d)", len ? ", " : "", k->string, cJSON_IsNumber(c) ? c->valueint : 0);
+	}
+}
+
+int run_roundtrip(const char *dir, const struct export_args *a)
+{
+	if (!game_open(dir)) {
+		fprintf(stderr, APP_EXE ": could not open the game in %s: %s\n", dir, G.errors);
+		return 1;
+	}
+	if (!G.h.red) {
+		fprintf(stderr, APP_EXE ": %s has no 3D models (no Data\\ReignData.red)\n", G.title);
+		return 1;
+	}
+	int kinds = 0;
+	if (a->kind && (kinds = kinds_named(a->kind)) < 0) {
+		fprintf(stderr, APP_EXE ": --kind takes chara, map, bg or etc (or a list: chara,map), not %s\n", a->kind);
+		return 2;
+	}
+	if (!a->select && !kinds && !a->all) {
+		fprintf(stderr, APP_EXE ": --roundtrip DIR takes --select NAME, --kind KIND or --all\n");
+		return 2;
+	}
+	if (a->ntries) {
+		fprintf(stderr, APP_EXE ": --roundtrip takes the game's own pictures: no --texture or --colors\n");
+		return 2;
+	}
+	struct rb3d_prop_look looks[32];
+	int nl = 0;
+	if (G.rq && G.prof)
+		for (int i = 0; i < G.prof->nlooks && nl < 32; i++, nl++) {
+			looks[nl].object = G.prof->looks[i].object;
+			looks[nl].name = G.prof->looks[i].name;
+		}
+	static struct rb3d_list l;
+	if (!rb3d_list_read(G.h.red, G.dir, looks, nl, &l)) {
+		fprintf(stderr, APP_EXE ": %s has no 3D models\n", G.title);
+		return 1;
+	}
+	int sel = -1;
+	if (a->select && (sel = find_model(&l, a->select)) < 0) {
+		fprintf(stderr, APP_EXE ": %s has no 3D model named %s\n", G.title, a->select);
+		return 1;
+	}
+	if (!make_dirs(a->out)) {
+		fprintf(stderr, APP_EXE ": could not make the folder %s\n", a->out);
+		return 1;
+	}
+
+	char why[512] = "";
+	SDL_Window *win;
+	SDL_GLContext gl;
+	if (!open_gl(&win, &gl, why, sizeof why)) {
+		fprintf(stderr, APP_EXE ": no OpenGL window for the 3D code: %s\n", why);
+		return 1;
+	}
+	/* the game's model in one view, the file's in another, drawn by one camera */
+	struct rb3d_view *game = rb3d_view_new(G.f.red, 256, 256, why, sizeof why);
+	struct rb3d_view *mod = game ? rb3d_view_new(G.f.red, 256, 256, why, sizeof why) : NULL;
+	if (!game || !mod) {
+		fprintf(stderr, APP_EXE ": %s\n", why);
+		rb3d_view_free(game);
+		return 1;
+	}
+
+	uint64_t t0 = SDL_GetTicks64();
+	cJSON *root = cJSON_CreateObject();
+	cJSON_AddNumberToObject(root, "format", 1);
+	cJSON_AddStringToObject(root, "browser", BROWSER_VERSION);
+	cJSON *gj = cJSON_AddObjectToObject(root, "game");
+	cJSON_AddStringToObject(gj, "code", G.code);
+	cJSON_AddStringToObject(gj, "title", G.title);
+	if (a->from)
+		cJSON_AddStringToObject(root, "from", a->from);
+	cJSON *models = cJSON_AddArrayToObject(root, "models");
+	cJSON *skipped = cJSON_AddArrayToObject(root, "skipped");
+	int asked = 0, same = 0, differ = 0, refused = 0, nskipped = 0;
+	int most = -1;
+	const char *most_folder = "", *most_kind = "";
+	char err[1024];
+	for (int i = 0; i < l.n; i++) {
+		const struct rb3d_model *m = &l.m[i];
+		if (sel >= 0 ? i != sel : kinds && !(kinds & 1 << m->kind))
+			continue;
+		asked++;
+		char sub[1200], path[1600];
+		snprintf(sub, sizeof sub, "%s\\%s", a->out, rb3d_kind_folders[m->kind]);
+		snprintf(path, sizeof path, "%s\\%s.glb", sub, m->folder);
+		if (!make_dirs(sub)) {
+			skip(skipped, m, "its folder could not be made");
+			nskipped++;
+			continue;
+		}
+		if (!rb3d_view_load(game, m->path, err, sizeof err)) {
+			skip(skipped, m, err);
+			nskipped++;
+			continue;
+		}
+		struct rb3d_info info;
+		rb3d_view_info(game, &info);
+		if (info.triangles > most) {
+			most = info.triangles;
+			most_folder = m->folder;
+			most_kind = rb3d_kind_folders[m->kind];
+		}
+		/* --from: the file as another program wrote it again, which may have refused some */
+		char from[1600];
+		if (a->from) {
+			snprintf(from, sizeof from, "%s\\%s\\%s.glb", a->from, rb3d_kind_folders[m->kind], m->folder);
+			if (!file_exists(from)) {
+				skip(skipped, m, "--from has no file for it");
+				nskipped++;
+				continue;
+			}
+		}
+		cJSON *o = cJSON_CreateObject();
+		cJSON_AddStringToObject(o, "folder", m->folder);
+		cJSON_AddStringToObject(o, "kind", rb3d_kind_folders[m->kind]);
+		cJSON_AddNumberToObject(o, "game_triangles", info.triangles);
+		if (!rb3d_roundtrip(game, mod, &l, m, path, a->from ? from : NULL, o, err, sizeof err)) {
+			cJSON_AddBoolToObject(o, "ok", false);
+			cJSON_AddStringToObject(o, "error", err);
+			fprintf(stderr, APP_EXE ": %s\\%s: %s\n", rb3d_kind_folders[m->kind], m->folder, err);
+			refused++;
+		} else if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(o, "ok"))) {
+			same++;
+			remove_utf8(path);   /* the files kept are the ones that differ */
+		} else {
+			char line[1500];
+			differences_line(o, line, sizeof line);
+			fprintf(stderr, APP_EXE ": %s\\%s differs: %s\n", rb3d_kind_folders[m->kind], m->folder, line);
+			differ++;
+		}
+		cJSON_AddItemToArray(models, o);
+	}
+	cJSON_AddNumberToObject(root, "asked", asked);
+	cJSON_AddNumberToObject(root, "same", same);
+	cJSON_AddNumberToObject(root, "differ", differ);
+	cJSON_AddNumberToObject(root, "refused", refused);
+	cJSON *big = cJSON_AddObjectToObject(root, "most_triangles");
+	cJSON_AddStringToObject(big, "model", most_folder);
+	cJSON_AddStringToObject(big, "kind", most_kind);
+	cJSON_AddNumberToObject(big, "triangles", most);
+	cJSON_AddNumberToObject(root, "seconds", (double)(SDL_GetTicks64() - t0) / 1000.0);
+	char jpath[1600];
+	snprintf(jpath, sizeof jpath, "%s\\roundtrip.json", a->out);
+	char *text = cJSON_Print(root);
+	bool wrote = text && save_bytes(jpath, (const uint8_t *)text, strlen(text));
+	if (!wrote)
+		fprintf(stderr, APP_EXE ": could not write %s\n", jpath);
+	free(text);
+	cJSON_Delete(root);
+	rb3d_view_free(mod);
+	rb3d_view_free(game);
+	SDL_GL_DeleteContext(gl);
+	SDL_DestroyWindow(win);
+	SDL_Quit();
+	printf("Round trip: %d of %d %s the same, %d differ, %d refused, %d skipped; the most triangles: %d (%s\\%s)\n",
+	       same, asked, asked == 1 ? "model" : "models", differ, refused, nskipped, most, most_kind, most_folder);
+	fflush(stdout);
+	return wrote && same == asked && asked > 0 ? 0 : 1;
 }
 
 int run_texture_file(const char *dir, const char *select, const char *name, const char *out, bool uv)

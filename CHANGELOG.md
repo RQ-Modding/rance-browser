@@ -2,6 +2,37 @@
 
 Each version, newest first. A version in RQ MOD's package is named in RQ MOD's own CHANGELOG.
 
+## 1.5.0 (not released)
+
+A model read back as RQ MOD reads a mod's own model, and the export's files kept whole through
+Blender.
+
+- **`--roundtrip DIR`** (with `--select`, `--kind` or `--all`): each model written by the export and
+  read back by a copy of RQ MOD's reader of a mod's model (`src/core/3d/rq_glb.c`, on cgltf), then
+  compared with the game's own model as the engine loads it: its meshes, points, normals, UVs,
+  colours, weights, bones, materials and pictures, every animation's poses, and both drawn at rest
+  and posed. `DIR\roundtrip.json` reports each model; one that differs keeps its file and its
+  drawings (the game's, the file's, the pixels that differ in red). **`--from FROM`** reads each
+  model's file from FROM as another program wrote it again (Blender) and compares by what such a
+  program keeps: meshes and bones by their names (two bones of one name by the bone each is under),
+  triangles by their places, the posed skin instead of the binds, colours kept in bytes, and the
+  normals and weights Blender makes again (on a triangle of no area; a weight under 1e-4 left out
+  and shared among the others).
+- **The export keeps what Blender changes**, so a file Blender opens and exports again reads back
+  as the game's model: each mesh's place in the game's draw order (`rq_order`, as Blender sorts
+  meshes by name), the normal map also by its picture's name (`rq_normal_map`: Blender's importer
+  leaves an unlit material's normal map out and keeps its picture), and each animation's key times
+  on the float at or past the frame (Blender took a last key at 125.99999 for one before frame 126
+  and dropped the frame).
+- **A material cut by an alpha map of its own** is written as the game draws it: glTF's MASK on the
+  map's red at the shader's 0.1 when what the map keeps is solid (an alpha of 0.75 or more in every
+  picture of the material, its texture frames too), else BLEND with the map's cut baked into the
+  picture's alpha and `rq_cut` at 0.1, which RQ MOD's reader draws with the opaque meshes, cut
+  there, as the game draws the leaves of its trees. Before, the cut was baked into the alpha and
+  written as MASK at 0.5 or BLEND, which a mod's model would have drawn among the blended meshes.
+- The release zip carries cgltf's MIT notice (`licenses/cgltf/LICENSE`); CREDITS.md names cgltf 1.15
+  and the copy of RQ MOD's reader.
+
 ## 1.4.1 (not released)
 
 - The release zip carries cJSON's MIT notice (`licenses/cJSON/LICENSE`, from the top of

@@ -53,9 +53,12 @@ enum { MODE_OPAQUE, MODE_MASK, MODE_BLEND };
 static const char *const mode_names[] = { "OPAQUE", "MASK", "BLEND" };
 /* How a picture is written: as it is; its alpha times its alpha map's red (the shader's
  * ALPHA_MAP_BLEND), or its alpha where the map's red is 0.1 or more and 0 under it (ALPHA_MAP_TEST:
- * the shader cuts there and blends the rest by the picture's alpha); a normal map with its green
- * turned over (the engine's bitangent points down the picture, glTF's up). */
-enum { BAKE_PLAIN, BAKE_TIMES_MAP, BAKE_FROM_MAP, BAKE_GREEN };
+ * the shader cuts there and blends the rest by the picture's alpha), or the map's red as its alpha
+ * (ALPHA_MAP_TEST when what the map keeps is solid: a cut at 0.1, as the shader cuts the filtered
+ * red); a normal map with its green turned over (the engine's bitangent points down the picture,
+ * glTF's up). */
+enum { BAKE_PLAIN, BAKE_TIMES_MAP, BAKE_FROM_MAP, BAKE_MAP_RED, BAKE_GREEN };
+#define MAP_CUT 0.1            /* the shader's cut of an alpha map's red (reign.f.glsl) */
 
 /* ---- bytes ---- */
 
@@ -318,6 +321,20 @@ static bool png_encode(const uint8_t *rgba, int w, int h, struct bytes *out)
 	return true;
 }
 
+bool rb3d_png_write(const char *path, const uint8_t *rgba, int w, int h)
+{
+	struct bytes b = { 0 };
+	bool ok = png_encode(rgba, w, h, &b);
+	if (ok) {
+		FILE *f = file_open_utf8(path, "wb");
+		ok = f && fwrite(b.p, 1, b.n, f) == b.n;
+		if (f && fclose(f) != 0)
+			ok = false;
+	}
+	free(b.p);
+	return ok;
+}
+
 /* ---- the export's state ---- */
 
 struct vkey {                     /* a point: what welds two triangle corners into one */
@@ -352,12 +369,11 @@ struct image {
 	int w, h;
 	uint32_t crc;                 /* of the RGBA written */
 	int min_alpha;
-	int kept_min_alpha;           /* BAKE_FROM_MAP: the smallest alpha where the map keeps the picture
-	                               * (255 when it keeps none); else min_alpha */
 };
 
 struct gmat {
 	int material, mode;           /* the engine's material, and the alpha glTF gives it */
+	int bake;                     /* its pictures' BAKE_* */
 	double cutoff;
 	bool both, colors;
 	int index;
@@ -514,8 +530,7 @@ static int get_image(struct export *x, const char *name, int kind, const char *a
 	uint8_t *px = cg->pixels;
 	size_t npx = (size_t)w * h;
 	bool baked = false;
-	int kept_min = 256;
-	if (bake == BAKE_TIMES_MAP || bake == BAKE_FROM_MAP) {
+	if (bake == BAKE_TIMES_MAP || bake == BAKE_FROM_MAP || bake == BAKE_MAP_RED) {
 		struct cg *am = read_cg(x, amap, amap_kind);
 		if (!am) {
 			note_missing(x, amap);
@@ -526,10 +541,10 @@ static int get_image(struct export *x, const char *name, int kind, const char *a
 					int r = red_at(am, xx, yy, w, h);
 					if (bake == BAKE_TIMES_MAP) {
 						q[3] = (uint8_t)((q[3] * r + 127) / 255);
+					} else if (bake == BAKE_MAP_RED) {
+						q[3] = (uint8_t)r;
 					} else if (r * 10 < 255) {   /* the shader's red < 0.1: cut */
 						q[3] = 0;
-					} else if (q[3] < kept_min) {
-						kept_min = q[3];
 					}
 				}
 			cg_free(am);
@@ -581,7 +596,6 @@ static int get_image(struct export *x, const char *name, int kind, const char *a
 	im->h = h;
 	im->crc = crc;
 	im->min_alpha = min_alpha;
-	im->kept_min_alpha = bake == BAKE_FROM_MAP && baked ? (kept_min > 255 ? 255 : kept_min) : min_alpha;
 	return x->nimg++;
 }
 
@@ -616,52 +630,123 @@ static void flag_word(char *buf, size_t n, const char *word)
 	snprintf(buf + len, n - len, "%s%s", len ? " " : "", word);
 }
 
+/* The name of a material's colour picture k: the first's own, then the frames model.c loads after it
+ * (face.png, face[1].png...). */
+static void color_name(const char *first, int k, char *out, size_t n)
+{
+	const char *dot = strrchr(first, '.');
+	if (k == 0 || !dot)
+		snprintf(out, n, "%s", first);
+	else
+		snprintf(out, n, "%.*s[%d]%s", (int)(dot - first), first, k, dot);
+}
+
+/* The smallest alpha of a material's ncolor colour pictures where its alpha map keeps them (the
+ * shader's red of 0.1 or more), times the mesh's smallest vertex alpha va; 1 where it keeps none:
+ * whether what the map leaves is drawn solid. */
+static double kept_alpha(struct export *x, const char *cname, int ncolor, const char *aname, int akind, float va)
+{
+	struct cg *am = ncolor > 0 ? read_cg(x, aname, akind) : NULL;
+	double kept = 1.0;
+	for (int k = 0; am && k < ncolor; k++) {
+		char fname[300];
+		color_name(cname, k, fname, sizeof fname);
+		struct cg *cg = read_cg(x, fname, COLOR_MAP);
+		if (!cg)
+			continue;
+		int w = cg->metrics.w, h = cg->metrics.h;
+		const uint8_t *px = cg->pixels;
+		for (int yy = 0; yy < h; yy++)
+			for (int xx = 0; xx < w; xx++) {
+				if (red_at(am, xx, yy, w, h) * 10 < 255)
+					continue;
+				double a = px[((size_t)yy * w + xx) * 4 + 3] / 255.0 * va;
+				if (a < kept)
+					kept = a;
+			}
+		cg_free(cg);
+	}
+	if (am)
+		cg_free(am);
+	return kept;
+}
+
 /* The file's material for a primitive: one per engine material and what changes it in glTF (its
  * alpha, both sides, vertex colours: Blender makes one material per glTF material and presence of
  * COLOR_0). Blended or cut is the engine's call (renderer.c and reign.f.glsl): on a transparent
  * mesh the alpha is blended, times the alpha map's red when there is one; else the shader cuts (where
  * an alpha map's red is under 0.1, or else where the alpha is under 0.75) and blends what is left by
- * its alpha, as blending is on in both passes. glTF cuts or blends, not both: BLEND when what an alpha
- * map leaves is not solid; a cut at 0.75 stays MASK (or OPAQUE when it cuts nothing), which draws the
- * alpha from 0.75 to 1 solid, as blending would also take the depth sorting a solid mesh needs in
- * Blender. */
+ * its alpha, as blending is on in both passes. glTF cuts or blends, not both: an alpha map's cut is
+ * MASK at 0.1 on the map's red when what it leaves has an alpha of 0.75 or more, else BLEND with the
+ * map's cut baked into the alpha and rq_cut (drawn with the opaque meshes by RQ MOD); a cut at 0.75
+ * stays MASK (or
+ * OPAQUE when it cuts nothing in any of the colour's pictures), which draws the alpha from 0.75 to 1
+ * solid, as blending would also take the depth sorting a solid mesh needs in Blender. */
 static int get_material(struct export *x, int mi, const struct pol_material *pm, const struct mesh *em,
                         bool colors, float min_vertex_alpha)
 {
 	const struct material *mat = &x->mdl->materials[mi];
 	bool amap = mat->alpha_map != 0;
 	bool blend = em->is_transparent;
-	int bake = amap ? (blend ? BAKE_TIMES_MAP : BAKE_FROM_MAP) : BAKE_PLAIN;
 	const char *cname = pm->textures[COLOR_MAP];
 	/* the alpha map as model.c loads it: the colour's own file read again is the game's (kind 0) */
 	const char *aname = amap ? pm->textures[ALPHA_MAP] : NULL;
 	int akind = aname && cname && rq_textures_same_name(cname, aname) ? 0 : ALPHA_MAP;
-	int img = cname && mat->nr_color_maps > 0 ? get_image(x, cname, COLOR_MAP, aname, akind, bake) : -1;
-	if (!cname)
-		note_missing(x, "");
-	int mode;
+	int ncolor = cname ? mat->nr_color_maps : 0;
+	int mode = MODE_OPAQUE, bake = BAKE_PLAIN;
 	double cutoff = 0;
+	bool kept_blended = false;   /* what the map keeps is blended by an alpha of 0.75 or more */
 	if (blend) {
 		mode = MODE_BLEND;
+		bake = amap ? BAKE_TIMES_MAP : BAKE_PLAIN;
 	} else if (amap) {
-		/* the picture's alpha is 0 where the map cuts: a cut alone when what it leaves is solid */
-		if ((img >= 0 ? x->img[img].kept_min_alpha / 255.0 : 1.0) * min_vertex_alpha >= 1.0) {
+		/* the map's red as the alpha, cut where the shader cuts it, when what the map keeps has an
+		 * alpha of 0.75 or more in every picture (drawn solid, as a cut at 0.75 draws it); else the
+		 * pictures' alpha, 0 where the map cuts, blended (the leaves of a tree, whose own alpha shapes
+		 * them where the map keeps nearly all), with rq_cut: RQ MOD draws it with the opaque meshes,
+		 * cut where that alpha is under 0.1, as the game draws it (a cut at 0.75 would pierce the
+		 * leaves where the texture's smaller copies thin their alpha) */
+		double kept = kept_alpha(x, cname, ncolor, aname, akind, min_vertex_alpha);
+		if (kept >= 0.75) {
+			kept_blended = kept < 1.0;
 			mode = MODE_MASK;
-			cutoff = 0.5;
+			cutoff = MAP_CUT;
+			bake = BAKE_MAP_RED;
 		} else {
 			mode = MODE_BLEND;
+			bake = BAKE_FROM_MAP;
 		}
-	} else if ((img >= 0 ? x->img[img].min_alpha / 255.0 : 1.0) * min_vertex_alpha >= 0.75) {
-		mode = MODE_OPAQUE;   /* the engine's test at 0.75 cuts nothing */
-	} else {
-		mode = MODE_MASK;
-		cutoff = 0.75;
+	}
+	/* the colour's pictures: the first, then the frames a .txa picks (face[1].png...), which the
+	 * shader cuts as it cuts the first */
+	int *imgs = xmalloc((ncolor > 0 ? ncolor : 1) * sizeof *imgs);
+	int min_alpha = 255;
+	for (int k = 0; k < ncolor; k++) {
+		char fname[300];
+		color_name(cname, k, fname, sizeof fname);
+		imgs[k] = get_image(x, fname, COLOR_MAP, aname, akind, bake);
+		if (imgs[k] >= 0 && x->img[imgs[k]].min_alpha < min_alpha)
+			min_alpha = x->img[imgs[k]].min_alpha;
+	}
+	int img = ncolor > 0 ? imgs[0] : -1;
+	if (!cname)
+		note_missing(x, "");
+	if (!blend && !amap) {
+		if (min_alpha / 255.0 * min_vertex_alpha >= 0.75) {
+			mode = MODE_OPAQUE;   /* the engine's test at 0.75 cuts nothing */
+		} else {
+			mode = MODE_MASK;
+			cutoff = 0.75;
+		}
 	}
 	bool both = em->flags & MESH_BOTH;
 	for (int i = 0; i < x->nmat; i++) {
 		struct gmat *g = &x->mat[i];
-		if (g->material == mi && g->mode == mode && g->cutoff == cutoff && g->both == both && g->colors == colors)
+		if (g->material == mi && g->mode == mode && g->bake == bake && g->cutoff == cutoff && g->both == both
+		    && g->colors == colors) {
+			free(imgs);
 			return g->index;
+		}
 	}
 
 	cJSON *o = cJSON_CreateObject();
@@ -684,11 +769,12 @@ static int get_material(struct export *x, int mi, const struct pol_material *pm,
 		cJSON_AddNumberToObject(o, "alphaCutoff", cutoff);
 	if (both)
 		cJSON_AddBoolToObject(o, "doubleSided", 1);
+	int normal = -1;
 	if (pm->textures[NORMAL_MAP] && mat->normal_map) {
-		int ni = get_image(x, pm->textures[NORMAL_MAP], NORMAL_MAP, NULL, 0, BAKE_GREEN);
-		if (ni >= 0) {
+		normal = get_image(x, pm->textures[NORMAL_MAP], NORMAL_MAP, NULL, 0, BAKE_GREEN);
+		if (normal >= 0) {
 			cJSON *t = cJSON_AddObjectToObject(o, "normalTexture");
-			cJSON_AddNumberToObject(t, "index", image_texture(x, ni));
+			cJSON_AddNumberToObject(t, "index", image_texture(x, normal));
 		}
 	}
 	/* Rance Quest's TapirEngine lights nothing: its shader's diffuse is 1 and its ambient 0. */
@@ -708,19 +794,33 @@ static int get_material(struct export *x, int mi, const struct pol_material *pm,
 	const char *alpha = blend ? (amap ? "blended by the picture's alpha times its alpha map's red, baked into the picture"
 	                                  : "blended by the picture's alpha")
 	                  : amap ? (mode == MODE_BLEND ? "cut where its alpha map's red is under 0.1 and the rest blended by the "
-	                                                 "picture's alpha, baked into the picture's alpha (0 where cut)"
-	                                               : "cut where its alpha map's red is under 0.1, baked into the picture's alpha "
-	                                                 "(0 where cut); what is left is solid")
+	                                                 "picture's alpha, baked into the picture's alpha (0 where cut); drawn "
+	                                                 "with the opaque meshes, cut where that alpha is under rq_cut"
+	                                               : kept_blended
+	                                                     ? "cut where its alpha map's red is under 0.1: the map's red is the "
+	                                                       "picture's alpha, cut at 0.1; what is left is blended by the "
+	                                                       "picture's alpha, 0.75 or more, in the game (drawn solid by "
+	                                                       "glTF's MASK)"
+	                                                     : "cut where its alpha map's red is under 0.1: the map's red is the "
+	                                                       "picture's alpha, cut at 0.1; what is left is solid")
 	                  : mode == MODE_MASK ? "cut where the alpha is under 0.75, the rest blended by its alpha in the game "
 	                                        "(drawn solid by glTF's MASK)"
 	                  : "cut where the alpha is under 0.75, which is nowhere, the rest blended by its alpha in the game "
 	                    "(drawn solid by glTF's OPAQUE)";
 	cJSON_AddStringToObject(ex, "rq_alpha", alpha);
+	/* a blend the game draws with its opaque meshes: RQ MOD's reader cuts it where its alpha is under
+	 * this, with an alpha map of its own, as the shader cuts the game's map */
+	if (!blend && mode == MODE_BLEND)
+		cJSON_AddNumberToObject(ex, "rq_cut", MAP_CUT);
 	if (amap) {
 		char *a = utf(pm->textures[ALPHA_MAP]);
 		cJSON_AddStringToObject(ex, "rq_alpha_map", a);
 		free(a);
 	}
+	/* the normal map by its name too: Blender's importer leaves an unlit material's normal map out and
+	 * keeps its picture, which RQ MOD's reader finds by this name */
+	if (normal >= 0)
+		cJSON_AddStringToObject(ex, "rq_normal_map", x->img[normal].name);
 	if (pm->textures[LIGHT_MAP] && mat->light_map) {
 		int li = get_image(x, pm->textures[LIGHT_MAP], LIGHT_MAP, NULL, 0, BAKE_PLAIN);
 		if (li >= 0)
@@ -732,18 +832,16 @@ static int get_material(struct export *x, int mi, const struct pol_material *pm,
 			cJSON_AddStringToObject(ex, "rq_specular_map", x->img[si].name);
 	}
 	/* The colour's other pictures (face[1].png...), which a .txa's indices pick. */
-	if (cname && mat->nr_color_maps > 1) {
+	if (ncolor > 1) {
 		cJSON *fr = cJSON_AddObjectToObject(ex, "rq_frames");
-		const char *dot = strrchr(cname, '.');
-		for (int k = 1; dot && k < mat->nr_color_maps; k++) {
-			char fname[300], key[16];
-			snprintf(fname, sizeof fname, "%.*s[%d]%s", (int)(dot - cname), cname, k, dot);
-			int fi = get_image(x, fname, COLOR_MAP, aname, akind, bake);
+		for (int k = 1; k < ncolor; k++) {
+			char key[16];
 			snprintf(key, sizeof key, "%d", k);
-			if (fi >= 0)
-				cJSON_AddStringToObject(fr, key, x->img[fi].name);
+			if (imgs[k] >= 0)
+				cJSON_AddStringToObject(fr, key, x->img[imgs[k]].name);
 		}
 	}
+	free(imgs);
 	if (mat->specular_strength != 0 || mat->specular_shininess != 0) {
 		float sp[2] = { mat->specular_strength, mat->specular_shininess };
 		cJSON_AddItemToObject(ex, "rq_specular", nums(sp, 2));
@@ -756,6 +854,7 @@ static int get_material(struct export *x, int mi, const struct pol_material *pm,
 	struct gmat *g = &x->mat[x->nmat++];
 	g->material = mi;
 	g->mode = mode;
+	g->bake = bake;
 	g->cutoff = cutoff;
 	g->both = both;
 	g->colors = colors;
@@ -1209,6 +1308,8 @@ static int mesh_node(struct export *x, const char *game_name, int mesh, bool ski
 	if (walk) {
 		cJSON_AddNumberToObject(ex, "rq_walk_mesh", 1);
 	} else if (em) {
+		/* the game's order, which the engine draws its meshes in and Blender's export does not keep */
+		cJSON_AddNumberToObject(ex, "rq_order", mesh);
 		char flags[300] = "";
 		for (size_t i = 0; i < sizeof mesh_flag_words / sizeof mesh_flag_words[0]; i++)
 			if (em->flags & mesh_flag_words[i].flag)
@@ -1525,9 +1626,16 @@ static void build_animations(struct export *x)
 		}
 		const char *name = name_take(&x->anim_names, want, "", NULL);
 
+		/* Frame / 30, or the float just above it where the nearest one falls short: Blender puts a
+		 * key at its time times the frame rate and samples an action up to its last whole frame,
+		 * so a last key at 125.99999 lost frame 126. */
 		float *times = xmalloc(nf * sizeof *times);
-		for (int f = 0; f < nf; f++)
-			times[f] = (float)(f / FPS);
+		for (int f = 0; f < nf; f++) {
+			float t = (float)(f / FPS);
+			if ((double)t * FPS < f)
+				t = nextafterf(t, INFINITY);
+			times[f] = t;
+		}
 		float tmin = 0, tmax = times[nf - 1];
 		int input = glb_accessor(&x->g, times, nf, C_FLOAT, "SCALAR", 1, 0, &tmin, &tmax);
 		free(times);

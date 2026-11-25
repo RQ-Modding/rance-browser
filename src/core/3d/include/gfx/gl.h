@@ -49,6 +49,7 @@
 	X(PFNGLGENFRAMEBUFFERSPROC, glGenFramebuffers) \
 	X(PFNGLGENRENDERBUFFERSPROC, glGenRenderbuffers) \
 	X(PFNGLGENVERTEXARRAYSPROC, glGenVertexArrays) \
+	X(PFNGLGETBUFFERPARAMETERIVPROC, glGetBufferParameteriv) \
 	X(PFNGLGETBUFFERSUBDATAPROC, glGetBufferSubData) \
 	X(PFNGLGETPROGRAMINFOLOGPROC, glGetProgramInfoLog) \
 	X(PFNGLGETPROGRAMIVPROC, glGetProgramiv) \
@@ -56,6 +57,8 @@
 	X(PFNGLGETSHADERIVPROC, glGetShaderiv) \
 	X(PFNGLGETUNIFORMBLOCKINDEXPROC, glGetUniformBlockIndex) \
 	X(PFNGLGETUNIFORMLOCATIONPROC, glGetUniformLocation) \
+	X(PFNGLGETVERTEXATTRIBIVPROC, glGetVertexAttribiv) \
+	X(PFNGLGETVERTEXATTRIBPOINTERVPROC, glGetVertexAttribPointerv) \
 	X(PFNGLLINKPROGRAMPROC, glLinkProgram) \
 	X(PFNGLRENDERBUFFERSTORAGEPROC, glRenderbufferStorage) \
 	X(PFNGLRENDERBUFFERSTORAGEMULTISAMPLEPROC, glRenderbufferStorageMultisample) \
@@ -118,6 +121,7 @@ RB3D_GL_CALLS(RB3D_GL_EXTERN)
 #define glGenFramebuffers rb3d_glGenFramebuffers
 #define glGenRenderbuffers rb3d_glGenRenderbuffers
 #define glGenVertexArrays rb3d_glGenVertexArrays
+#define glGetBufferParameteriv rb3d_glGetBufferParameteriv
 #define glGetBufferSubData rb3d_glGetBufferSubData
 #define glGetProgramInfoLog rb3d_glGetProgramInfoLog
 #define glGetProgramiv rb3d_glGetProgramiv
@@ -125,6 +129,8 @@ RB3D_GL_CALLS(RB3D_GL_EXTERN)
 #define glGetShaderiv rb3d_glGetShaderiv
 #define glGetUniformBlockIndex rb3d_glGetUniformBlockIndex
 #define glGetUniformLocation rb3d_glGetUniformLocation
+#define glGetVertexAttribiv rb3d_glGetVertexAttribiv
+#define glGetVertexAttribPointerv rb3d_glGetVertexAttribPointerv
 #define glLinkProgram rb3d_glLinkProgram
 #define glRenderbufferStorage rb3d_glRenderbufferStorage
 #define glRenderbufferStorageMultisample rb3d_glRenderbufferStorageMultisample

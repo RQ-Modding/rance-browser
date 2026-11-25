@@ -14,6 +14,10 @@
  *   rance-browser --export OUT.glb --select NAME [--texture NAME=FILE.png[,...]]... [--colors ...]...
  *   rance-browser --export DIR (--select NAME | --kind KIND | --all)
  *                                            3D models as glTF files, a folder's with export.json
+ *   rance-browser --roundtrip DIR (--select NAME | --kind KIND | --all) [--from FROM]
+ *                                            each through the export and back through RQ MOD's
+ *                                            reader of a mod's model, compared with the game's own
+ *                                            (--from: as another program wrote the file again)
  *   rance-browser --uv-map NAME OUT.png --select MODEL
  *   rance-browser --save-texture NAME OUT.png --select MODEL
  *                                            a 3D texture's UV map, or the game's picture
@@ -61,8 +65,10 @@ static struct {
 	bool size_given;
 	float scale;   /* --scale, or 0 */
 	const char *export_out;    /* --export: a .glb file or a folder */
-	const char *kind;          /* --kind, for --export */
-	bool all;                  /* --all, for --export */
+	const char *roundtrip_out; /* --roundtrip: a folder */
+	const char *from;          /* --from: --roundtrip's files another program wrote again */
+	const char *kind;          /* --kind, for --export and --roundtrip */
+	bool all;                  /* --all, for --export and --roundtrip */
 	struct try_arg tries[64];  /* --texture and --colors, for --shot 3d and --export */
 	int ntries;
 	bool view_only;            /* --view-only: --shot 3d saves the 3D view's frame */
@@ -104,6 +110,13 @@ static void usage(void)
 	       "      a 3D model as a glTF file (NAME as for --shot 3d); to a folder, each as DIR\\Kind\\folder.glb\n"
 	       "      with DIR\\export.json (KIND: chara, map, bg or etc, or a list: chara,map); --texture and\n"
 	       "      --colors with one model only\n"
+	       "  " APP_EXE " --roundtrip DIR (--select NAME | --kind KIND | --all) [--from FROM] [--game DIR]\n"
+	       "      each model through the export and back through RQ MOD's reader of a mod's model, compared\n"
+	       "      with the game's own as the engine draws them: DIR\\roundtrip.json, and the file of each\n"
+	       "      model that differs as DIR\\Kind\\folder.glb\n"
+	       "      --from FROM: each model's file read from FROM\\Kind\\folder.glb, as another program wrote\n"
+	       "      the export's again (Blender), and compared by what such a program keeps: meshes by name,\n"
+	       "      triangles by their places, the posed skin instead of the binds\n"
 	       "  " APP_EXE " --uv-map NAME OUT.png --select MODEL [--game DIR]\n"
 	       "  " APP_EXE " --save-texture NAME OUT.png --select MODEL [--game DIR]\n"
 	       "      the UV map of a model's texture NAME at its size, or the game's picture (its first frame)\n"
@@ -118,7 +131,7 @@ static void usage(void)
 
 static void on_error(const char *msg)
 {
-	if (A.check || A.shot_path || A.export_out || A.tex_out || A.decode_in) {
+	if (A.check || A.shot_path || A.export_out || A.roundtrip_out || A.tex_out || A.decode_in) {
 		fprintf(stderr, "%s\n", msg);
 		return;
 	}
@@ -218,6 +231,10 @@ static void parse_args(int argc, char **argv)
 			A.file = argv[++i];
 		} else if (!strcmp(a, "--export") && i + 1 < argc) {
 			A.export_out = argv[++i];
+		} else if (!strcmp(a, "--roundtrip") && i + 1 < argc) {
+			A.roundtrip_out = argv[++i];
+		} else if (!strcmp(a, "--from") && i + 1 < argc) {
+			A.from = argv[++i];
 		} else if (!strcmp(a, "--kind") && i + 1 < argc) {
 			A.kind = argv[++i];
 		} else if (!strcmp(a, "--all")) {
@@ -556,7 +573,7 @@ static void core_message(const char *text)
 int main(int argc, char **argv)
 {
 	parse_args(argc, argv);
-	if (A.check || A.export_out || A.tex_out || A.decode_in || A.ntries || A.view_only)
+	if (A.check || A.export_out || A.roundtrip_out || A.tex_out || A.decode_in || A.ntries || A.view_only)
 		win_attach_console();
 	sys_silent = true;
 	sys_error_handler = on_error;
@@ -577,7 +594,7 @@ int main(int argc, char **argv)
 	if (!find_game(dir, sizeof dir)) {
 		if (A.check)
 			return run_check(dir[0] ? dir : "(none)", A.out);
-		if (A.shot_path || A.export_out || A.tex_out)
+		if (A.shot_path || A.export_out || A.roundtrip_out || A.tex_out)
 			fprintf(stderr, APP_EXE ": no game folder (use --game DIR)\n");
 		return 1;
 	}
@@ -591,6 +608,10 @@ int main(int argc, char **argv)
 			select = num;
 		}
 		return run_texture_file(dir, select, A.tex_name, A.tex_out, A.uv_map);
+	}
+	if (A.from && !A.roundtrip_out) {
+		usage();   /* --from is --roundtrip's */
+		return 2;
 	}
 	if (A.export_out) {
 		if (A.shot_path || A.file) {
@@ -606,6 +627,20 @@ int main(int argc, char **argv)
 		}
 		struct export_args ea = { A.export_out, select, A.kind, A.all, A.tries, A.ntries };
 		return run_export(dir, &ea);
+	}
+	if (A.roundtrip_out) {
+		if (A.shot_path || A.file || A.check || A.tex_out) {
+			usage();
+			return 2;
+		}
+		char num[32];
+		const char *select = A.select_name;
+		if (!select && A.select >= 0) {
+			snprintf(num, sizeof num, "%d", A.select);
+			select = num;
+		}
+		struct export_args ea = { A.roundtrip_out, select, A.kind, A.all, A.tries, A.ntries, A.from };
+		return run_roundtrip(dir, &ea);
 	}
 	if (A.shot_path && A.shot_tab < 0) {
 		usage();

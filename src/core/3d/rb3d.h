@@ -341,4 +341,24 @@ struct cJSON *rb3d_check(struct aar_archive *red, const char *red_path, const st
 bool rb3d_export_glb(struct rb3d_view *v, const struct rb3d_list *l, const struct rb3d_model *m,
                      const char *path, const char *generator, struct cJSON *report, char *err, size_t n);
 
+/* ---- the round trip (rb3d_roundtrip.c) ---- */
+
+/* The model the view game shows (m, loaded with rb3d_view_load(m->path)) written by rb3d_export_glb
+ * to the file at glb_path, read back by the copy of RQ MOD's reader of a mod's model (rq_glb.c) and
+ * loaded from it by the engine's model_load in the view mod, as RQ MOD loads a mod's model; the two
+ * then compared as the engine draws them: each mesh's triangles corner by corner (the place, normal,
+ * UVs, colour and bone weights), its numbers and material, each picture's pixels, the bones and
+ * their binds, every bone on every frame of each animation, the walk mesh, and both drawn by one
+ * camera at rest and posed. out gets "ok", the counts, the largest differences and the differences by
+ * kind; a drawing that differs is kept beside glb_path (<name>-rest.png, <name>-posed.png).
+ * from (UTF-8, may be NULL): the file read back instead of the export's, as another program wrote it
+ * again (Blender's importer and exporter): its meshes matched by name and its triangles by their
+ * places, its bones' binds left to the program (only the posed skin compared), its numbers within what
+ * such a program's rounding moves (rb3d_roundtrip.c); the export still writes glb_path, for its report.
+ * False with a message in err when the model could not be taken through (the export or the reader
+ * refused it, or the engine did not load it). Both views are left showing their models. */
+bool rb3d_roundtrip(struct rb3d_view *game, struct rb3d_view *mod, const struct rb3d_list *l,
+                    const struct rb3d_model *m, const char *glb_path, const char *from, struct cJSON *out,
+                    char *err, size_t n);
+
 #endif /* RB3D_H */

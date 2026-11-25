@@ -56,8 +56,12 @@ struct export_args {
 	bool all;
 	const struct try_arg *tries;   /* --texture, with one model only */
 	int ntries;
+	const char *from;     /* --roundtrip's --from: a folder of files another program wrote again */
 };
 int run_export(const char *dir, const struct export_args *a);
+/* --roundtrip DIR: out is the folder (select, kind and all as for --export; no tries); from, when
+ * given, holds each model's file as another program wrote it again, at from\Kind\folder.glb. */
+int run_roundtrip(const char *dir, const struct export_args *a);
 /* --uv-map NAME OUT.png or --save-texture NAME OUT.png (uv false: the game's picture) of the model
  * select names (a folder, or Kind/folder), no window. 0, or 1 with the reason on stderr. */
 int run_texture_file(const char *dir, const char *select, const char *name, const char *out, bool uv);

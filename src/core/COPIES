@@ -29,6 +29,8 @@ same src/core/3d/reign.c src/3d/reign.c
 same src/core/3d/renderer.c src/3d/renderer.c
 same src/core/3d/rq_textures.c src/3d/rq_textures.c
 same src/core/3d/rq_textures.h src/3d/rq_textures.h
+same src/core/3d/rq_glb.c src/3d/rq_glb.c
+same src/core/3d/rq_glb.h src/3d/rq_glb.h
 same src/core/3d/s3de.c src/3d/s3de.c
 skip src/3d/debug.c
 skip src/3d/save.c
@@ -52,3 +54,7 @@ same src/core/3d/shaders/reign_shadow.f.glsl shaders/reign_shadow.f.glsl
 
 # cglm, at the engine's revision
 same subprojects/cglm.wrap subprojects/cglm.wrap
+
+# cgltf (MIT), which reads a mod's glTF model (rq_glb.c), at the engine's copy
+same third_party/cgltf/cgltf.h third_party/cgltf/cgltf.h
+same third_party/cgltf/LICENSE third_party/cgltf/LICENSE

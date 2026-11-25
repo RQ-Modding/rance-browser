@@ -26,6 +26,7 @@
 
 #include "rb3d.h"
 #include "rb3d_private.h"
+#include "rq_glb.h"
 
 /* ---- OpenGL past 1.1 (gfx/gl.h) ---- */
 
@@ -348,6 +349,22 @@ static struct rb3d_tries *load_tries;
 struct cg *RE_mod_texture(struct archive_data *game, const char *path, const char *name, int kind)
 {
 	return load_tries ? rb3d_tries_answer(load_tries, game, path, name, kind) : NULL;
+}
+
+/* The engine's modloader_model.c (left out): a model of a mod's own, here the one set for its path. */
+static char *mod_model_path;
+static struct rq_glb *mod_model_glb;
+
+void rb3d_set_mod_model(const char *path, struct rq_glb *glb)
+{
+	free(mod_model_path);
+	mod_model_path = path && glb ? xstrdup(path) : NULL;
+	mod_model_glb = path ? glb : NULL;
+}
+
+struct rq_glb *RE_mod_model(const char *path)
+{
+	return mod_model_path && path && !strcmp(path, mod_model_path) ? mod_model_glb : NULL;
 }
 
 /* The engine's debug.c (left out): its JSON of a sprite and its debugger's hooks. */
@@ -771,6 +788,13 @@ static void set_motion_box(struct rb3d_view *v, struct RE_instance *inst, int fi
 	v->has_motion_box = true;
 }
 
+void rb3d_view_share_box(struct rb3d_view *dst, const struct rb3d_view *src)
+{
+	dst->has_motion_box = src->has_motion_box;
+	glm_vec3_copy((float *)src->motion_box[0], dst->motion_box[0]);
+	glm_vec3_copy((float *)src->motion_box[1], dst->motion_box[1]);
+}
+
 struct keep_model {
 	struct model *keep;
 };
@@ -818,16 +842,22 @@ static void count_material_textures(const char ***names, int *n, const struct po
 }
 
 /* What the POL holds beyond the drawn model: its version, its triangles, the walk mesh and the
- * pictures its materials name. */
+ * pictures its materials name. A mod's model: the POL its file is read into. */
 static void read_pol_facts(struct rb3d_view *v, const char *path)
 {
-	const char *base = strrchr(path, '\\');
-	base = base ? base + 1 : path;
-	struct archive_data *d = RE_get_aar_entry(v->plugin->aar, path, base, ".POL");
-	if (!d)
-		return;
-	struct pol *pol = pol_parse(d->data, d->size);
-	archive_free_data(d);
+	struct rq_glb *glb = RE_mod_model(path);
+	struct pol *pol;
+	if (glb) {
+		pol = rq_glb_pol(glb);
+	} else {
+		const char *base = strrchr(path, '\\');
+		base = base ? base + 1 : path;
+		struct archive_data *d = RE_get_aar_entry(v->plugin->aar, path, base, ".POL");
+		if (!d)
+			return;
+		pol = pol_parse(d->data, d->size);
+		archive_free_data(d);
+	}
 	if (!pol)
 		return;
 	v->info.pol_version = pol->version;

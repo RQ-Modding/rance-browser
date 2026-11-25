@@ -12,6 +12,8 @@ Rance Browser is GPL-2.0-or-later (`COPYING`). It is built from these, each unde
 | xsystem4's ways of finding a game's archives and reading `.bgi` and DTEX files | Nunuhara Cabbage, kichikuou | GPL-2.0-or-later | followed in `src/core/game.c` and `src/core/sets.c` |
 | xsystem4's 3D renderer (ReignEngine, TapirEngine) | kichikuou, with Nunuhara Cabbage; `gfx/types.h` Masaki Chikama and Nunuhara Cabbage | GPL-2.0-or-later | `src/core/3d`, a copy of RQ MOD's engine (the files `src/core/COPIES` names), so a model is drawn as the game draws it; the browser's own files there stand in for the rest of the engine |
 | [cglm 0.9.7](https://github.com/recp/cglm) | Recep Aslantas and contributors | MIT | `subprojects/cglm.wrap`, which meson fetches: the 3D renderer's maths |
+| RQ MOD's glTF converter | RQ Modding | GPL-2.0-or-later | `src/core/3d/rq_glb.c`, `src/core/3d/rq_glb.h`, copies of RQ MOD's, so a glTF file is read as the game would read a mod's model |
+| [cgltf 1.15](https://github.com/jkuhlmann/cgltf) | Johannes Kuhlmann and contributors | MIT | `third_party/cgltf`, the converter's glTF reader |
 | [cJSON](https://github.com/DaveGamble/cJSON) | Dave Gamble and contributors | MIT | `src/core/cJSON.c`, `src/core/cJSON.h` |
 | [Dear ImGui 1.92.9](https://github.com/ocornut/imgui) | Omar Cornut and contributors | MIT | `third_party/cimgui/imgui` |
 | [cimgui 1.92.9b](https://github.com/cimgui/cimgui) | Stephan Dilly and contributors | MIT | `third_party/cimgui` |

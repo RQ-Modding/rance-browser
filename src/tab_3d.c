@@ -2186,6 +2186,10 @@ static void right_file(void)
 		    "animation named \"touch\" plays when the party steps on one:");
 		mod_model_look_line(f, line, sizeof line);
 		ui_lua_line("file-look", line);
+		dim("The file as the party's figure on a quest's map, in the place of Rance's (an idle and a walk, "
+		    "\"taiki\" and \"aruki\" as the game names them); rq.chara.figure gives one character's:");
+		mod_model_figure_line(f, line, sizeof line);
+		ui_lua_line("file-figure", line);
 	}
 	file_buttons();
 }

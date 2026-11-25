@@ -76,5 +76,13 @@
 #define LUA_LOOK_MOTIONS    ", motions = { %s }"
 /* rq.LookMotions: the moment and the file's animation it plays */
 #define LUA_LOOK_MOTION     "%s = \"%s\""
+/* rq.dungeon.figure(def): the party's figure on a quest's map from a mod's glTF file in its folder
+ * (the keys after file: LUA_FIGURE_MOTIONS) */
+#define LUA_DUNGEON_FIGURE  "rq.dungeon.figure({ id = \"mymod:%s\", file = \"models/%s\"%s })"
+/* rq.FigureDef: the file's animations the figure plays as it stands and as it walks, where none has
+ * the game's name (motions: rq.FigureMotions; the entries: LUA_FIGURE_MOTION) */
+#define LUA_FIGURE_MOTIONS  ", motions = { %s }"
+/* rq.FigureMotions: the moment and the file's animation it plays */
+#define LUA_FIGURE_MOTION   "%s = \"%s\""
 
 #endif

@@ -136,6 +136,7 @@ bool mod_model_open(const char *path, struct mod_model *out, char *why, size_t n
 	memset(out, 0, sizeof *out);
 	for (int k = 0; k < MOMENT_COUNT; k++)
 		out->moment[k] = -1;
+	out->walk = -1;
 	out->stamp = win_file_stamp(path);
 	if (!out->stamp) {
 		snprintf(why, n, "%s: no such file", path);
@@ -217,6 +218,7 @@ bool mod_model_open(const char *path, struct mod_model *out, char *why, size_t n
 	}
 	for (int k = 0; k < MOMENT_COUNT; k++)
 		out->moment[k] = rq_glb_animation_for(out->glb, moments[k].game, &out->others[k]);
+	out->walk = rq_glb_animation_for(out->glb, "aruki", &out->walk_others);
 	return true;
 }
 
@@ -241,6 +243,7 @@ void mod_model_free(struct mod_model *m)
 	memset(m, 0, sizeof *m);
 	for (int k = 0; k < MOMENT_COUNT; k++)
 		m->moment[k] = -1;
+	m->walk = -1;
 }
 
 int mod_model_anim(const struct mod_model *m, const char *name)
@@ -352,6 +355,50 @@ void mod_model_look_line(const struct mod_model *m, char *out, size_t n)
 		}
 	}
 	snprintf(out, n, LUA_DUNGEON_LOOK, id, file, extra);
+}
+
+/* What the party's figure of the file plays when rq.dungeon.figure names no motions, as RQ MOD picks
+ * them: the animations named as the game's figure's (taiki, aruki, or ending in "_taiki", "_aruki");
+ * -1 for none. */
+static void figure_defaults(const struct mod_model *m, int *idle, int *walk)
+{
+	*idle = m->moment[MOMENT_IDLE];
+	*walk = m->walk;
+}
+
+void mod_model_figure_line(const struct mod_model *m, char *out, size_t n)
+{
+	char id[128], file[700], extra[1600] = "", entries[1400] = "";
+	mod_model_id(m, id, sizeof id);
+	lua_text(m->name, file, sizeof file);
+	int idle, walk;
+	figure_defaults(m, &idle, &walk);
+	/* RQ MOD needs both: a line that names one where the file has no default, so it reads as taken */
+	int pick[2] = { idle, walk };
+	if (pick[0] < 0 && m->nanims > 0)
+		pick[0] = 0;
+	if (pick[1] < 0 && m->nanims > 0) {
+		pick[1] = pick[0] >= 0 ? pick[0] : 0;
+		for (int i = 0; i < m->nanims; i++)
+			if (i != pick[0]) {
+				pick[1] = i;
+				break;
+			}
+	}
+	static const char *const keys[2] = { "idle", "walk" };
+	const int was[2] = { idle, walk };
+	size_t len = 0;
+	for (int k = 0; k < 2; k++) {
+		if (pick[k] < 0 || pick[k] == was[k])
+			continue;
+		char name[600], entry[700];
+		lua_text(m->anim_names[pick[k]], name, sizeof name);
+		snprintf(entry, sizeof entry, LUA_FIGURE_MOTION, keys[k], name);
+		len += snprintf(entries + len, len < sizeof entries ? sizeof entries - len : 0, "%s%s", len ? ", " : "", entry);
+	}
+	if (entries[0])
+		snprintf(extra, sizeof extra, LUA_FIGURE_MOTIONS, entries);
+	snprintf(out, n, LUA_DUNGEON_FIGURE, id, file, extra);
 }
 
 /* ---- --check-model ---- */
@@ -545,6 +592,34 @@ static void print_look(const struct mod_model *m, cJSON *o)
 		       "motions names one\n");
 }
 
+/* "as the figure: ..." lines: what the party's figure of the file plays on a quest's map when
+ * rq.dungeon.figure names no motions, or what is missing (RQ MOD needs an idle and a walk). True when
+ * both have one. */
+static bool print_figure(const struct mod_model *m, cJSON *o)
+{
+	int pick[2];
+	figure_defaults(m, &pick[0], &pick[1]);
+	static const char *const keys[2] = { "idle", "walk" }, *const game[2] = { "taiki", "aruki" };
+	const char *const how[2] = { "while it stands", "while it walks" };
+	const int others[2] = { m->others[MOMENT_IDLE], m->walk_others };
+	cJSON *fo = cJSON_AddObjectToObject(o, "figure");
+	bool ready = true;
+	for (int k = 0; k < 2; k++) {
+		if (pick[k] >= 0) {
+			cJSON_AddStringToObject(fo, keys[k], m->anim_names[pick[k]]);
+			printf("as the figure: %s plays %s, round and round %s%s\n", keys[k], m->anim_names[pick[k]], how[k],
+			       others[k] ? " (more animations end in its name; the first is taken)" : "");
+		} else {
+			ready = false;
+			cJSON_AddNullToObject(fo, keys[k]);
+			printf("as the figure: no animation for %s: name one %s (or ending in _%s), or give one in "
+			       "rq.dungeon.figure's motions\n", keys[k], game[k], game[k]);
+		}
+	}
+	cJSON_AddBoolToObject(fo, "ready", ready);
+	return ready;
+}
+
 int run_check_model(const char *dir, const char *file, const char *out_path)
 {
 	struct mod_model m;
@@ -589,6 +664,7 @@ int run_check_model(const char *dir, const char *file, const char *out_path)
 		print_facts(&m);
 		print_monster(&m, root);
 		print_look(&m, root);
+		print_figure(&m, root);
 		cJSON *dj = cJSON_AddObjectToObject(root, "drawn");
 		if (!dir) {
 			cJSON_AddStringToObject(dj, "skipped", "no game folder");

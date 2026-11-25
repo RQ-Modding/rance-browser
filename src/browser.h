@@ -233,6 +233,7 @@ struct mod_model {
 	int *anim_frames;
 	int moment[MOMENT_COUNT]; /* the animation each moment plays by default, or -1 */
 	int others[MOMENT_COUNT]; /* more animations whose names the default left aside for it */
+	int walk, walk_others;    /* the same for the walk of the party's figure (aruki) */
 };
 /* The path the 3D view loads a mod's model from (rb3d_set_mod_model): RQ MOD's mark for one. */
 #define MOD_MODEL_PATH "Data\\PolyData\\Chara\\*g1\\mod_model"
@@ -252,6 +253,10 @@ void mod_model_monster_line(const struct mod_model *m, int base, double scale, c
 /* The Lua line that makes the file the look of a mod's objects on a quest's map (rq.dungeon.look): the
  * idle RQ MOD takes by itself, else the one named (a fight's idle, or the first animation). */
 void mod_model_look_line(const struct mod_model *m, char *out, size_t n);
+/* The Lua line that makes the file the party's figure on a quest's map (rq.dungeon.figure): the idle
+ * and the walk RQ MOD takes by their names, else the ones named (a fight's idle or the first
+ * animation; the first other animation, else the idle's, for the walk). */
+void mod_model_figure_line(const struct mod_model *m, char *out, size_t n);
 /* --check-model FILE: the file read and checked as RQ MOD reads a mod's model, its problems and what it
  * is printed (out_path: also as JSON); with a game folder (dir, may be NULL), also loaded by the 3D
  * view and each animation played and drawn through every frame. 0 when RQ MOD takes it, 3 when it

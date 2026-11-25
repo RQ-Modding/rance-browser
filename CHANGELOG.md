@@ -4,9 +4,29 @@ Each version, newest first. A version in RQ MOD's package is named in RQ MOD's o
 
 ## 1.5.0 (not released)
 
-A model read back as RQ MOD reads a mod's own model, and the export's files kept whole through
-Blender.
+A model of a mod's own opened and checked as RQ MOD reads it, the game's models read back so, and the
+export's files kept whole through Blender.
 
+- **A model of a mod's own** (a `.glb`, or a `.gltf` with its files beside it) opens in the 3D tab:
+  **Open a model file (.glb, .gltf)...** at the top of the list, a file dropped on the window, or its
+  path on the command line. A copy of RQ MOD's reader reads it and the copy of its renderer draws it,
+  as RQ MOD will draw it, with every animation of the file. On the right: each error RQ MOD finds in
+  red (it refuses the file) and each note in grey (it loads, with something left out), what the model
+  holds, the animation each moment of a fight plays (by default the one named as the game names the
+  motion, `taiki`, `kougeki`, `daikougeki`, `damage`, or ending in `_` and that name; each can be
+  picked, and a missing big attack plays the attack), the game monster it is based on, which stands
+  beside it on a fight background as a fight of three sets them, its size, and RQ MOD's line for a
+  monster of a mod's own. The file is read again when it changes on disk, on the same animation.
+- **`--check-model FILE`** prints the same check, `--out` writes it as JSON, and the exit code is 3
+  when RQ MOD would refuse the file; with the game found it also draws the model through every frame
+  of each animation, then in a fight. **`--shot 3d --model FILE`** draws a model file: `--motion`
+  takes one of its animations or a moment (`idle`, `attack`, `big_attack`, `damage`, `none`), `--base`
+  the game monster beside it (`none`: alone) and `--model-scale` its size.
+- The check decodes each picture of a model file, as RQ MOD decodes it when the model loads: one that
+  does not decode is a note (RQ MOD draws its material's colour in its place), where opening a file
+  reads only the pictures' headers. The reader's messages are clearer for a file of another kind
+  ("not glTF", where it said its JSON does not read) and for a count or an index past its data
+  (where it said the file is cut off).
 - **`--roundtrip DIR`** (with `--select`, `--kind` or `--all`): each model written by the export and
   read back by a copy of RQ MOD's reader of a mod's model (`src/core/3d/rq_glb.c`, on cgltf), then
   compared with the game's own model as the engine loads it: its meshes, points, normals, UVs,

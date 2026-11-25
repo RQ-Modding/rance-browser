@@ -39,7 +39,7 @@ Each tab appears when the game has that kind of file.
 | --- | --- | --- |
 | **CGs** | Every picture of the CG archive by its number: characters, scenes, backgrounds, the interface, effects. A grid or one at a time, with zoom. | `<game>CG.afa`, or `<game>GA.ald` to `<game>GZ.ald` |
 | **Flash** | The game's Flash animations (Rance Quest's battle effects, marks and cut-ins), played as the game plays them, with what the game makes of each file and the pictures and sounds inside it. A `.swf` or `.aff` from disk too. | `<game>AFF.afa` |
-| **3D models** | Rance Quest's 3D models (its monsters and figures, rooms, fight backgrounds and props), drawn as the game draws them, with their motions; a monster on one of the game's fight backgrounds with its shadow. Each one exports as a glTF file (`.glb`). | `Data\ReignData.red` |
+| **3D models** | Rance Quest's 3D models (its monsters and figures, rooms, fight backgrounds and props), drawn as the game draws them, with their motions; a monster on one of the game's fight backgrounds with its shadow. Each one exports as a glTF file (`.glb`). A model of a mod's own (`.glb`, `.gltf`) opens there too, drawn and checked as RQ MOD reads it. | `Data\ReignData.red` |
 | **Music** | The tracks, with a player that loops each one where the game does. | `<game>BA.ald` or `.afa`, with the `.bgi`; or `Sound.afa` with its table of tracks (Rance 03) |
 | **Sounds** | The sound effects. | `<game>WA.ald`, `WA.afa` or `Sound.afa` |
 | **Voices** | The voices, by number (Rance 03's). | `<game>Voice.afa` |
@@ -120,32 +120,54 @@ motion as an animation, a room's walk mesh as an object of its own, and what glT
 properties named `rq_*`. RQ MOD's guide
 [Game models in Blender](https://rq-modding.github.io/rq-modding-docs/guide/game-models) opens one.
 
+**Open a model file (.glb, .gltf)...**, at the top of the list, or a file dropped on the window,
+shows a model of a mod's own as RQ MOD draws it: read by a copy of RQ MOD's reader and drawn by its
+renderer, with every animation of the file. On the right, what RQ MOD says of the file: each error in
+red (RQ MOD refuses the file, and says why and where) and each note in grey (it loads, with something
+left out, such as a shape key or a metallic picture the game has no use for), then what the model
+holds. **As a monster** gives the animation each moment of a fight plays: by default the one named as
+the game names the motion (`taiki` idle, `kougeki` attack, `daikougeki` big attack, `damage`), or
+ending in `_` and that name (`slime_taiki`); a fight with no big attack plays the attack. Below them,
+the game monster the model is based on, which stands beside it on a fight background as a fight of
+three sets them, so the two sizes compare, and the model's size, then RQ MOD's line that makes it a
+monster of a mod's own. The file is read again when it changes on disk, so a model exported again
+from Blender shows at once, on the same animation.
+
 The tab needs OpenGL 3.1; on a PC with less it says so, and the other tabs work. It shows when the
 game has Rance Quest's 3D files.
 
 ### On the command line
 
 ```
-rance-browser [--game DIR] [--scale F] [FILE.aff|FILE.swf]
+rance-browser [--game DIR] [--scale F] [FILE.aff|FILE.swf|FILE.glb|FILE.gltf]
 rance-browser --check [--game DIR] [--out FILE]
+rance-browser --check-model FILE [--game DIR] [--out FILE.json]
 rance-browser --shot TAB FILE.png [--game DIR] [--select N|NAME] [--grid] [--frame N] [--file PATH]
               [--motion NAME] [--fight BG] [--fight-camera] [--walk] [--bones] [--size WxH] [--scale F]
               [--texture NAME=FILE.png[,...]]... [--colors NAME=H[,S[,L]]]... [--view-only]
+              [--model FILE [--base N|none] [--model-scale F]]
 rance-browser --export OUT.glb --select NAME [--game DIR] [--texture NAME=FILE.png[,...]]...
               [--colors NAME=H[,S[,L]]]...
 rance-browser --export DIR (--select NAME | --kind KIND | --all) [--game DIR]
+rance-browser --roundtrip DIR (--select NAME | --kind KIND | --all) [--from FROM] [--game DIR]
 rance-browser --uv-map NAME OUT.png --select MODEL [--game DIR]
 rance-browser --save-texture NAME OUT.png --select MODEL [--game DIR]
 rance-browser --decode FILE.png OUT.rgba     (or --decode-libsys4)
 rance-browser --recolor FILE.png OUT.rgba HUE[,SATURATION[,LIGHTNESS]]
 ```
 
-- A `.aff` or `.swf` path opens that file in the Flash tab.
+- A `.aff` or `.swf` path opens that file in the Flash tab, a `.glb` or `.gltf` path that model in the
+  3D tab.
 - `--check` opens every archive, decodes the first, middle and last picture of each group, reads
   every track's loop and every sound, the first, middle and last voice of each folder, checks every
   Flash file and plays it to its end, reads every 3D model and motion and draws each model through
   its motions and each texture's UV map, and prints the counts as JSON (exit 1 when something
   failed).
+- `--check-model FILE` reads a model of a mod's own (`.glb`, or `.gltf` with its files beside it) as
+  RQ MOD reads it and prints each error and note, what the model holds and the animation each moment
+  of a fight plays; with the game found, it also draws the model through every frame of each
+  animation, then in a fight with its shadow. The exit code is 3 when RQ MOD would refuse the file.
+  `--out` writes the same as JSON.
 - `--shot` draws one tab without a window and saves it: `cgs`, `flash`, `music`, `sounds`, `voices`,
   `3d`, `textures`, `pictures`, `dungeons` or `names`. In the Flash tab, `--select` also takes a file's name,
   `--frame` the frame to draw (from 1) and `--file` a file from disk. In the 3D tab, `--select` takes
@@ -158,12 +180,21 @@ rance-browser --recolor FILE.png OUT.rgba HUE[,SATURATION[,LIGHTNESS]]
   often as there are textures to try (64 `--texture` and `--colors` in all); `--colors NAME=HUE[,SATURATION[,LIGHTNESS]]` puts colours by
   numbers on it (hue -360 to 360 degrees, saturation and lightness 0 to 4, each 1 when left out; NAME
   `*` for every colour texture of the model); `--view-only` saves the 3D view's frame alone,
-  see-through where nothing is drawn, instead of the window.
+  see-through where nothing is drawn, instead of the window. `--model FILE` draws a model file of a
+  mod's own instead of `--select`: `--motion` then takes one of its animations or a moment (`idle`,
+  `attack`, `big_attack`, `damage`, or `none`), `--base` the model number of the game monster it is
+  based on, beside it in a fight (by default `100122`, the Cockroach; `none` for the model alone),
+  and `--model-scale` its size, as RQ MOD's line gives it.
 - `--export` saves a model as a `.glb` file, or a folder of them: `--kind` takes `chara`, `map`, `bg`
   or `etc` (or a list, `chara,map`) and `--all` takes every model, each written as
   `DIR\<Kind>\<folder>.glb`, with `DIR\export.json`: what each file holds and points of each model as
   the game's renderer places them, to check the files against in another program. With one model,
   `--texture` and `--colors` try PNGs and colours on it as for `--shot 3d`.
+- `--roundtrip DIR` writes each model with the export and reads it back with the copy of RQ MOD's
+  reader, then compares it with the game's own as the engine draws it: `DIR\roundtrip.json`, and the
+  file and the drawings of each model that differs. `--from FROM` reads each model's file from
+  `FROM\<Kind>\<folder>.glb` as another program wrote it again (Blender), compared by what such a
+  program keeps.
 - `--uv-map NAME OUT.png` saves the UV map of the texture NAME of the model `--select` names (a folder
   or `Kind/folder`), and `--save-texture NAME OUT.png` the game's picture (its first frame), without a
   window; each prints the picture's size.
@@ -173,7 +204,8 @@ rance-browser --recolor FILE.png OUT.rgba HUE[,SATURATION[,LIGHTNESS]]
   RQ MOD's rule. For checks.
 - `--scale` sets the size of the text and the layout (1 to 4; by default the screen's scale).
 - The exit code is 0 when it worked, 1 when it did not (a PNG RQ MOD would refuse, with RQ MOD's text
-  on stderr, as for colours out of range) and 2 for a command line that does not make sense.
+  on stderr, as for colours out of range), 2 for a command line that does not make sense and 3 for a
+  model file `--check-model` finds RQ MOD would refuse.
 
 ## How a game is found
 

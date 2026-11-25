@@ -1,16 +1,20 @@
 /* rance-browser.exe: the window, the tabs, and the command line.
  *
- *   rance-browser [--game DIR] [--scale F] [FILE.aff|FILE.swf]
+ *   rance-browser [--game DIR] [--scale F] [FILE.aff|FILE.swf|FILE.glb|FILE.gltf]
  *                                            the window (--scale: the size of the text and layout,
  *                                            the display's scale by default; a Flash file from disk
- *                                            opens in the Flash tab)
+ *                                            opens in the Flash tab, a model file in the 3D tab)
  *   rance-browser --check [--game DIR] [--out FILE]
  *                                            read a sample of everything, check and play every Flash
  *                                            file, print the counts as JSON
  *   rance-browser --shot TAB FILE.png [--select N|NAME] [--grid] [--frame N] [--file PATH]
  *                 [--motion NAME] [--fight BG] [--fight-camera] [--walk] [--bones] [--size WxH] [--scale F]
  *                 [--texture NAME=FILE.png[,...]]... [--colors NAME=H[,S[,L]]]... [--view-only]
+ *                 [--model FILE.glb [--base N|none] [--model-scale F]]
  *                                            draw one tab offscreen and save it (the guides' pictures)
+ *   rance-browser --check-model FILE [--game DIR] [--out FILE.json]
+ *                                            a model file of a mod's own checked as RQ MOD reads it
+ *                                            (exit 3 when RQ MOD refuses it), drawn with the game
  *   rance-browser --export OUT.glb --select NAME [--texture NAME=FILE.png[,...]]... [--colors ...]...
  *   rance-browser --export DIR (--select NAME | --kind KIND | --all)
  *                                            3D models as glTF files, a folder's with export.json
@@ -24,7 +28,8 @@
  *   rance-browser --decode FILE.png OUT.rgba    RQ MOD's PNG reader on a file (--decode-libsys4: libsys4's)
  *   rance-browser --recolor FILE.png OUT.rgba H,S,L   the same, then RQ MOD's colours by numbers
  *
- * Exit 0 when it worked, 1 when it did not, 2 for a command line that does not make sense.
+ * Exit 0 when it worked, 1 when it did not, 2 for a command line that does not make sense (and 3
+ * when --check-model's file is one RQ MOD refuses).
  *
  * The game folder: --game, else the folder above the program's own (RQ MOD puts it in the game's
  * xsystem4 folder), else the program's own folder, else the last one used, else a picker. */
@@ -78,14 +83,30 @@ static struct {
 	bool decode_libsys4;
 	bool recolor;                         /* --recolor FILE.png OUT.rgba H,S,L: decode_in, decode_out */
 	double hue, saturation, lightness;
+	const char *check_model;   /* --check-model FILE: a model file of a mod's own checked */
+	const char *model;         /* --model FILE: --shot 3d's model file; or a .glb or .gltf given alone */
+	int base;                  /* --base: the model file's base (0: the Cockroach's, -1: none beside it) */
+	bool base_given;
+	float model_scale;         /* --model-scale: the size its Lua line gives, or 0 */
 } A = { .shot_tab = -1, .select = -1, .w = 1440, .h = 860 };
+
+/* A model file of a mod's own, by its name's end. */
+static bool model_file_name(const char *path)
+{
+	size_t n = strlen(path);
+	return (n > 4 && !strcasecmp(path + n - 4, ".glb")) || (n > 5 && !strcasecmp(path + n - 5, ".gltf"));
+}
 
 static void usage(void)
 {
 	win_attach_console();
 	printf(APP_NAME " " BROWSER_VERSION ": the files of AliceSoft's System 4 games.\n\n"
-	       "  " APP_EXE " [--game DIR] [--scale F] [FILE.aff|FILE.swf]\n"
+	       "  " APP_EXE " [--game DIR] [--scale F] [FILE.aff|FILE.swf|FILE.glb|FILE.gltf]\n"
 	       "  " APP_EXE " --check [--game DIR] [--out FILE]\n"
+	       "  " APP_EXE " --check-model FILE [--game DIR] [--out FILE.json]\n"
+	       "      a model file of a mod's own (.glb, .gltf) checked as RQ MOD reads it: its problems, what it\n"
+	       "      is and the animation each moment of a fight plays; with the game, also drawn through every\n"
+	       "      frame of each animation and in a fight (exit 3 when RQ MOD refuses it)\n"
 	       "  " APP_EXE " --shot TAB FILE.png [--game DIR] [--select N|NAME] [--grid] [--frame N] [--file PATH]\n"
 	       "            [--motion NAME] [--fight BG] [--fight-camera] [--walk] [--bones] [--size WxH] [--scale F]\n"
 	       "      TAB: cgs, flash, music, sounds, voices, 3d, textures, pictures, dungeons or names\n"
@@ -104,6 +125,10 @@ static void usage(void)
 	       "      turns them (hue -360 to 360 degrees, saturation and lightness 0 to 4, default 1; NAME *:\n"
 	       "      every colour texture); repeatable, 64 in all with --texture (3d)\n"
 	       "      --view-only: the 3D view's frame alone, see-through where nothing is drawn (3d)\n"
+	       "      --model FILE: a model file of a mod's own (.glb, .gltf) in the place of --select (3d);\n"
+	       "      --motion then takes its animation's name, a moment (idle, attack, big_attack, damage) or none;\n"
+	       "      --base N: the game monster's model it is based on, beside it in a fight (default\n"
+	       "      100122, the Cockroach; none: alone); --model-scale F: the size its Lua line gives it\n"
 	       "  " APP_EXE " --export OUT.glb --select NAME [--game DIR] [--texture NAME=FILE.png[,...]]...\n"
 	       "            [--colors NAME=H[,S[,L]]]...\n"
 	       "  " APP_EXE " --export DIR (--select NAME | --kind KIND | --all) [--game DIR]\n"
@@ -126,12 +151,13 @@ static void usage(void)
 	       "      the same, then its colours turned by RQ MOD's colours by numbers\n"
 	       "  --scale F: the size of the text and the layout, 1 to 4 (default: the display's scale;\n"
 	       "      1 for --shot)\n"
-	       "  Exit 0 when it worked, 1 when it did not, 2 for a command line that does not make sense.\n");
+	       "  Exit 0 when it worked, 1 when it did not, 2 for a command line that does not make sense,\n"
+	       "  3 when --check-model's file is one RQ MOD refuses.\n");
 }
 
 static void on_error(const char *msg)
 {
-	if (A.check || A.shot_path || A.export_out || A.roundtrip_out || A.tex_out || A.decode_in) {
+	if (A.check || A.shot_path || A.export_out || A.roundtrip_out || A.tex_out || A.decode_in || A.check_model) {
 		fprintf(stderr, "%s\n", msg);
 		return;
 	}
@@ -182,7 +208,7 @@ static bool find_game(char *out, size_t n)
 		snprintf(out, n, "%s", last);
 		return true;
 	}
-	if (A.check || A.shot_path || A.export_out || A.tex_out)
+	if (A.check || A.shot_path || A.export_out || A.tex_out || A.check_model)
 		return false;
 	return pick_game(out, n);
 }
@@ -278,6 +304,36 @@ static void parse_args(int argc, char **argv)
 			A.decode_libsys4 = !strcmp(a, "--decode-libsys4");
 			A.decode_in = argv[++i];
 			A.decode_out = argv[++i];
+		} else if (!strcmp(a, "--check-model") && i + 1 < argc) {
+			A.check_model = argv[++i];
+		} else if (!strcmp(a, "--model") && i + 1 < argc) {
+			A.model = argv[++i];
+		} else if (!strcmp(a, "--base") && i + 1 < argc) {
+			const char *v = argv[++i];
+			char *end = NULL;
+			long n = strtol(v, &end, 10);
+			if (!strcmp(v, "none")) {
+				A.base = -1;
+			} else if (end && end != v && !*end && n > 100000 && n < 1000000) {
+				A.base = (int)n;
+			} else {
+				win_attach_console();
+				fprintf(stderr, APP_EXE ": --base takes a monster's model number (100001...) or none: %s\n", v);
+				exit(2);
+			}
+			A.base_given = true;
+		} else if (!strcmp(a, "--model-scale") && i + 1 < argc) {
+			const char *v = argv[++i];
+			char *end = NULL;
+			double s = strtod(v, &end);
+			if (!end || end == v || *end || !(s > 0 && s <= 50)) {
+				win_attach_console();
+				fprintf(stderr, APP_EXE ": --model-scale takes a size above 0, up to 50: %s\n", v);
+				exit(2);
+			}
+			A.model_scale = (float)s;
+		} else if (a[0] != '-' && model_file_name(a)) {
+			A.model = a;
 		} else if (a[0] != '-' && strlen(a) > 4 && (!strcasecmp(a + strlen(a) - 4, ".aff") || !strcasecmp(a + strlen(a) - 4, ".swf"))) {
 			A.file = a;
 		} else if (!strcmp(a, "--size") && i + 1 < argc) {
@@ -573,15 +629,19 @@ static void core_message(const char *text)
 int main(int argc, char **argv)
 {
 	parse_args(argc, argv);
-	if (A.check || A.export_out || A.roundtrip_out || A.tex_out || A.decode_in || A.ntries || A.view_only)
+	if (A.check || A.export_out || A.roundtrip_out || A.tex_out || A.decode_in || A.ntries || A.view_only || A.check_model)
 		win_attach_console();
 	sys_silent = true;
 	sys_error_handler = on_error;
 	win_init();
 	CORE.status = core_message;
 	/* the command line's options that go together, before anything opens */
-	if ((A.ntries && !(A.export_out || (A.shot_path && A.shot_tab == TAB_3D))) || (A.view_only && !(A.shot_path && A.shot_tab == TAB_3D)) ||
-	    (A.tex_out && (A.shot_path || A.export_out || A.check)) || (A.decode_in && (A.shot_path || A.export_out || A.check || A.tex_out))) {
+	bool shot3d = A.shot_path && A.shot_tab == TAB_3D;
+	if ((A.ntries && !(A.export_out || shot3d)) || (A.view_only && !shot3d) ||
+	    (A.tex_out && (A.shot_path || A.export_out || A.check)) || (A.decode_in && (A.shot_path || A.export_out || A.check || A.tex_out)) ||
+	    (A.check_model && (A.check || A.shot_path || A.export_out || A.roundtrip_out || A.tex_out || A.decode_in || A.model)) ||
+	    ((A.base_given || A.model_scale) && !(A.model && shot3d)) || (A.model && A.shot_path && !shot3d) ||
+	    (A.model && shot3d && (A.select >= 0 || A.select_name)) || (A.model && (A.export_out || A.roundtrip_out || A.tex_out))) {
 		usage();
 		return 2;
 	}
@@ -592,12 +652,17 @@ int main(int argc, char **argv)
 
 	char dir[1024] = "";
 	if (!find_game(dir, sizeof dir)) {
+		/* a model file is checked without a game too: then not drawn */
+		if (A.check_model)
+			return run_check_model(NULL, A.check_model, A.out);
 		if (A.check)
 			return run_check(dir[0] ? dir : "(none)", A.out);
 		if (A.shot_path || A.export_out || A.roundtrip_out || A.tex_out)
 			fprintf(stderr, APP_EXE ": no game folder (use --game DIR)\n");
 		return 1;
 	}
+	if (A.check_model)
+		return run_check_model(dir, A.check_model, A.out);
 	if (A.check)
 		return run_check(dir, A.out);
 	if (A.tex_out) {
@@ -688,10 +753,18 @@ int main(int argc, char **argv)
 			return 1;
 		}
 	}
+	/* A model file given alone opens in the 3D tab. */
+	if (A.model && !A.shot_path)
+		tab3d_open_file(A.model);
 	/* The 3D tab's model, motion, frame and fight, checked before the window opens. */
 	if (A.shot_path && A.shot_tab == TAB_3D) {
-		char why[512] = "";
-		if (!A.select_name && A.select > 100000) {
+		char why[1200] = "";
+		if (A.model) {
+			if (!tab3d_file_shot(A.model, A.base_given ? A.base : 0, A.model_scale, why, sizeof why)) {
+				fprintf(stderr, APP_EXE ": %s\n", why);
+				return 1;
+			}
+		} else if (!A.select_name && A.select > 100000) {
 			/* a model's number, opened as the Names tab's "Open in the 3D tab" opens it */
 			if (!tab3d_model_folder(A.select)) {
 				fprintf(stderr, APP_EXE ": %s has no 3D model numbered %d\n", G.title, A.select);
@@ -781,12 +854,16 @@ int main(int argc, char **argv)
 				run = false;
 			if (ev.type == SDL_WINDOWEVENT && ev.window.event == SDL_WINDOWEVENT_CLOSE)
 				run = false;
-			/* A .swf or .aff dropped on the window plays in the Flash tab. */
+			/* A .swf or .aff dropped on the window plays in the Flash tab; a .glb or .gltf opens in
+			 * the 3D tab. */
 			if (ev.type == SDL_DROPFILE) {
-				if (flash_open_file(ev.drop.file))
+				if (model_file_name(ev.drop.file))
+					tab3d_open_file(ev.drop.file);
+				else if (flash_open_file(ev.drop.file))
 					UI.want_tab = TAB_FLASH;
 				else
-					ui_status("Drop a .swf or .aff file to play it: %s", base_name(ev.drop.file));
+					ui_status("Drop a .swf or .aff file to play it, or a .glb or .gltf model to see it: %s",
+					          base_name(ev.drop.file));
 				SDL_free(ev.drop.file);
 			}
 			/* Moved to a screen with another scale. */

@@ -161,7 +161,7 @@ build_note = get_option('build_note')
 
 browser_src = ['src/main.c', 'src/ui.c', 'src/win.c', 'src/check.c', 'src/export.c',
      'src/tab_pictures.c', 'src/tab_flash.c', 'src/tab_audio.c', 'src/tab_names.c', 'src/tab_3d.c',
-     rq_lua_lines_c]
+     'src/mod_model.c', rq_lua_lines_c]
 # The exe's icon (res/rance-browser.ico, from res/rance-browser.png).
 if host_machine.system() == 'windows'
     browser_src += import('windows').compile_resources('res/rance-browser.rc',

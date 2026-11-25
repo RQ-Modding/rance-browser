@@ -71,6 +71,9 @@ int run_texture_file(const char *dir, const char *select, const char *name, cons
 void win_init(void);
 bool win_exe_dir(char *out, size_t n);
 bool win_temp_dir(char *out, size_t n);   /* the user's temporary folder (UTF-8), without a \ at its end */
+/* The file at path (UTF-8) as a number its writes and its size change, or 0 when it is not there (or
+ * is a folder). */
+unsigned long long win_file_stamp(const char *path);
 bool win_pick_folder(const char *title, char *out, size_t n);
 bool win_pick_save(const char *title, const char *name, const char *ext, char *out, size_t n);
 /* A file to open: what (the filter's name) and patterns ("*.aff;*.swf"). */
@@ -180,6 +183,77 @@ struct thumb *tab3d_model_pic(int model, int px);
 void tab3d_pics_make(void);                /* draws pictures asked for, about 12 ms of them a call */
 bool tab3d_pics_idle(void);                /* none asked and not yet drawn */
 void tab3d_open_model(int model);          /* the 3D tab on the model, with its entry's motions */
+/* A model of a mod's own, from its glTF file (UTF-8 path), opened in the 3D tab in the place of the
+ * one open before; false (a message in the status line) without the 3D view. */
+bool tab3d_open_file(const char *path);
+/* --shot 3d's --model, before tab3d_shot: the file at path opened in the 3D tab, base the game model
+ * (100001...) whose attack effects and shadow it takes, beside it in a fight (0: the Cockroach's,
+ * -1: none beside it), scale the size its Lua line gives (0: 1). False with a message: the file does
+ * not read, RQ MOD refuses it, or the base is no monster's model. */
+bool tab3d_file_shot(const char *path, int base, float scale, char *err, size_t n);
+
+/* ---- a model of a mod's own (mod_model.c, with the 3D view) ---- */
+
+/* The moments a fight plays on a monster's model, as rq.monster.model's motions names them, and the
+ * name the game gives its own motions for each, which a file's animation takes by default
+ * (rq_glb_animation_for: "taiki", or a name ending in "_taiki"). */
+enum { MOMENT_IDLE, MOMENT_ATTACK, MOMENT_BIG_ATTACK, MOMENT_DAMAGE, MOMENT_COUNT };
+struct moment {
+	const char *key;      /* its key in rq.monster.model's motions: "idle" */
+	const char *game;     /* the game's name for its motions: "taiki" */
+	const char *title;    /* "Idle" */
+	int slot;             /* its motion number in the game's model table (MonsterInfo): 0, 1, 2, 4 */
+	bool needed;          /* without it the model is refused; a fight plays the attack for a missing big attack */
+};
+extern const struct moment moments[MOMENT_COUNT];
+
+struct mod_problem {
+	bool error;           /* RQ MOD refuses the file; else a note: it loads, something left out */
+	char *text;
+};
+
+/* A glTF file read and checked as RQ MOD reads a mod's model, by the copy of its reader. */
+struct rq_glb;
+struct mod_model {
+	char *path;               /* UTF-8, as opened */
+	char *name;               /* its file's name: slime.glb */
+	char *stem;               /* without its extension: slime */
+	struct rq_glb *glb;       /* NULL when the reader refused it (its problems say why) */
+	struct mod_problem *problems;
+	int nproblems, nerrors;
+	size_t bytes;
+	unsigned long long stamp; /* win_file_stamp when it was read */
+	/* what it is, when it loads */
+	int bones, meshes, triangles, materials, pictures;
+	bool skinned, walk_mesh;
+	float size[3];            /* its box at rest, in metres */
+	int nanims;
+	char **anim_names;        /* UTF-8, in the file's order */
+	char **anim_mots;         /* as the 3D view plays them (Shift-JIS) */
+	int *anim_frames;
+	int moment[MOMENT_COUNT]; /* the animation each moment plays by default, or -1 */
+	int others[MOMENT_COUNT]; /* more animations whose names the default left aside for it */
+};
+/* The path the 3D view loads a mod's model from (rb3d_set_mod_model): RQ MOD's mark for one. */
+#define MOD_MODEL_PATH "Data\\PolyData\\Chara\\*g1\\mod_model"
+/* Reads the file at path (UTF-8) and checks it; a .gltf's files are read from its folder, none from
+ * outside it, as RQ MOD reads none outside a mod's. False, with the reason in why, when it does not
+ * read at all (gone, a folder, too large); else true, with glb NULL when the reader refused it. */
+bool mod_model_open(const char *path, struct mod_model *out, char *why, size_t n);
+void mod_model_free(struct mod_model *m);
+/* The animation of the file named name (UTF-8, as the file names it), or -1. */
+int mod_model_anim(const struct mod_model *m, const char *name);
+/* The id a mod would give the model, from the file's name: "slime" (a-z, 0-9 and _). */
+void mod_model_id(const struct mod_model *m, char *out, size_t n);
+/* The Lua line that makes the file a monster's model (rq.monster.model): base its game model, scale,
+ * and the animation each moment plays (anim; motions in the line for those that are not the default). */
+void mod_model_monster_line(const struct mod_model *m, int base, double scale, const int anim[MOMENT_COUNT],
+                            char *out, size_t n);
+/* --check-model FILE: the file read and checked as RQ MOD reads a mod's model, its problems and what it
+ * is printed (out_path: also as JSON); with a game folder (dir, may be NULL), also loaded by the 3D
+ * view and each animation played and drawn through every frame. 0 when RQ MOD takes it, 3 when it
+ * refuses it (or the view could not draw what the reader took), 1 when it could not be checked. */
+int run_check_model(const char *dir, const char *file, const char *out_path);
 
 /* A batch save, a few files per frame with a progress window (tab_pictures.c). */
 typedef bool (*batch_fn)(int i, const char *dir);

@@ -48,6 +48,20 @@ static HWND owner(void)
 	return NULL;
 }
 
+unsigned long long win_file_stamp(const char *path)
+{
+	wchar_t *w = wide(path);
+	WIN32_FILE_ATTRIBUTE_DATA a;
+	BOOL ok = GetFileAttributesExW(w, GetFileExInfoStandard, &a);
+	free(w);
+	if (!ok || (a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+		return 0;
+	unsigned long long t = ((unsigned long long)a.ftLastWriteTime.dwHighDateTime << 32) | a.ftLastWriteTime.dwLowDateTime;
+	unsigned long long size = ((unsigned long long)a.nFileSizeHigh << 32) | a.nFileSizeLow;
+	/* the time with the size mixed in, never 0 for a file there */
+	return (t ^ (size * 0x9E3779B97F4A7C15ull)) | 1;
+}
+
 bool win_temp_dir(char *out, size_t n)
 {
 	wchar_t w[MAX_PATH + 2];

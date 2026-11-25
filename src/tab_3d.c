@@ -54,6 +54,19 @@ struct thumb *tab3d_model_pic(int model, int px) { (void)model; (void)px; return
 void tab3d_pics_make(void) { }
 bool tab3d_pics_idle(void) { return true; }
 void tab3d_open_model(int model) { (void)model; }
+bool tab3d_open_file(const char *path)
+{
+	ui_status("This build has no 3D view: %s does not open", path);
+	return false;
+}
+bool tab3d_file_shot(const char *path, int base, float scale, char *err, size_t n)
+{
+	(void)path;
+	(void)base;
+	(void)scale;
+	snprintf(err, n, "this build has no 3D view");
+	return false;
+}
 
 #else
 
@@ -62,12 +75,20 @@ void tab3d_open_model(int model) { (void)model; }
 #define MOT_MISSING (-2)   /* a motion of the game's whose MOT the folder lacks */
 #define MAX_ENTRIES 64
 #define FPS 30.0           /* the engine moves a motion at 30 frames a second */
+/* sel and loaded: the model file of a mod's own (T.file), in the place of a game model; loaded
+ * SEL_NEW or SEL_AGAIN: a file just opened, or the one shown read again, for load() to show */
+#define SEL_FILE (-2)
+#define SEL_NEW (-3)
+#define SEL_AGAIN (-4)
+#define DEFAULT_BASE 100122       /* a file's base by default: the Cockroach, the first monster met */
+#define DEFAULT_FIGHT "bgA_00_douk"   /* the fight background a file first stands on */
 
-/* A motion to play: one of the game's (MonsterInfo's, or a prop's on the map), a MOT whole, or none. */
+/* A motion to play: one of the game's (MonsterInfo's, or a prop's on the map), a MOT whole, or none;
+ * for a model file, its animations for the moments of a fight, each whole, or none. */
 struct choice {
 	char label[320];
-	char data[96];     /* the MOT it names, for --motion */
-	char name[96];     /* the game's name for it (待機), or "" */
+	char data[160];    /* the MOT it names (a file's animation), for --motion */
+	char name[96];     /* the game's name for it (待機; a file's moment, idle), or "" */
 	int mot;           /* the MOT it plays (an index in the model's mots), -1 the rest pose, or MOT_MISSING */
 	bool game;         /* played as the game plays it, as below */
 	struct rb3d_play play;
@@ -129,8 +150,23 @@ static struct {
 	int shot_choice, shot_frame;
 	bool shot_frame_given;
 	bool prefs;
+	/* a model of a mod's own, from its glTF file (tab3d_open_file), shown when sel is SEL_FILE */
+	struct mod_model file;     /* its path NULL: none open */
+	struct mod_model old;      /* the file read before, kept until the view has loaded another model */
+	struct rb3d_model fm;      /* the file as the view's code takes a model: its animations as MOTs */
+	struct rb3d_entry fe;      /* its place in a fight: the size its Lua line gives, its base's shadow */
+	int anim[MOMENT_COUNT];    /* the animation each moment of a fight plays, or -1 */
+	bool picked[MOMENT_COUNT]; /* picked here, not taken by its name */
+	int base;                  /* the game model (100001...) whose attack effects and shadow it takes */
+	bool beside;               /* the base stands beside it in a fight */
+	float fscale;              /* the size its Lua line gives it */
+	double next_look;          /* igGetTime when the file is next looked at for a change */
+	unsigned long long seen;   /* a change seen at the last look: read when it is still there */
+	bool file_fight;           /* a file was put in a fight once (the first file opened is) */
 } T = { .kind = -1, .dirty = true, .sel = -1, .loaded = -1, .entry = -1, .want_entry = -1, .cur = -1, .fight = -1,
-        .playing = true, .why_row = -1 };
+        .playing = true, .why_row = -1, .base = DEFAULT_BASE, .beside = true, .fscale = 1 };
+
+static int model_index(int model);
 
 /* ---- helpers ---- */
 
@@ -204,16 +240,26 @@ static void load_prefs(void)
 	const char *s = settings_get("3d_under");
 	if (s && atoi(s) >= 0 && atoi(s) < UNDER_COUNT)
 		T.under = atoi(s);
+	/* a model file's base: a monster's model of the game's */
+	s = settings_get("3d_base");
+	if (s && rb3d_list_entry(&T.l, atoi(s)) && atoi(s) > 100000 && model_index(atoi(s)) >= 0)
+		T.base = atoi(s);
 }
 
 static const struct rb3d_model *shown_model(void)
 {
-	return T.loaded >= 0 ? &T.l.m[T.loaded] : NULL;
+	return T.loaded == SEL_FILE ? &T.fm : T.loaded >= 0 ? &T.l.m[T.loaded] : NULL;
 }
 
 static const struct rb3d_entry *shown_entry(void)
 {
-	return T.entry > 0 ? rb3d_list_entry(&T.l, T.entry) : NULL;
+	return T.loaded == SEL_FILE ? &T.fe : T.entry > 0 ? rb3d_list_entry(&T.l, T.entry) : NULL;
+}
+
+/* The model picked: one of the list's, or the file. */
+static const struct rb3d_model *sel_model(void)
+{
+	return T.sel == SEL_FILE ? &T.fm : T.sel >= 0 ? &T.l.m[T.sel] : NULL;
 }
 
 /* The warnings the view's tries gave since the last told (a tried file gone or broken since it was
@@ -347,6 +393,45 @@ static int choice_named(const char *name)
 		if (!T.ch[c].game && !strcasecmp(T.ch[c].data, name))
 			return c;
 	return -1;
+}
+
+/* A model file's choices: its animation for each moment of a fight as the fight plays it (the idle
+ * round all its frames, the others once; a big attack of none plays the attack, as the game plays its
+ * own monsters'), each animation whole, and the rest pose. */
+static void make_file_choices(void)
+{
+	const struct mod_model *f = &T.file;
+	free(T.ch);
+	T.ch = xcalloc(f->nanims + MOMENT_COUNT + 2, sizeof *T.ch);
+	T.nch = 0;
+	char head[240], label[sizeof T.ch[0].label];
+	for (int k = 0; k < MOMENT_COUNT; k++) {
+		int a = T.anim[k];
+		bool borrowed = a < 0 && k == MOMENT_BIG_ATTACK && T.anim[MOMENT_ATTACK] >= 0;
+		if (borrowed)
+			a = T.anim[MOMENT_ATTACK];
+		if (a < 0 || a >= f->nanims) {
+			if (moments[k].needed) {
+				snprintf(label, sizeof label, "%s · no animation", moments[k].title);
+				add_choice(label, moments[k].key, moments[k].key, MOT_MISSING, NULL);
+			}
+			continue;
+		}
+		struct rb3d_motion mo = { 0 };
+		mo.slot = moments[k].slot;
+		mo.loop = k == MOMENT_IDLE;
+		mo.end = mo.loop_end = f->anim_frames[a] > 0 ? f->anim_frames[a] - 1 : 0;
+		struct rb3d_play p;
+		rb3d_fight_play(&mo, &p);
+		snprintf(head, sizeof head, "%s · %s%s", moments[k].title, f->anim_names[a], borrowed ? " (the attack's)" : "");
+		play_label(label, sizeof label, head, &p, "");
+		add_choice(label, f->anim_names[a], moments[k].key, a, &p);
+	}
+	for (int i = 0; i < f->nanims; i++) {
+		snprintf(label, sizeof label, "%s · the whole animation", f->anim_names[i]);
+		add_choice(label, f->anim_names[i], "", i, NULL);
+	}
+	add_choice(f->nanims ? "None: the rest pose" : "None", "none", "", -1, NULL);
 }
 
 /* The leaf of a path (after its last \ or /). */
@@ -539,7 +624,46 @@ static void play_choice(int c)
 	T.frame = (float)lo;
 }
 
-/* A monster stands on the fight background chosen, as a fight sets it, at its entry's size. */
+/* The game model a model file takes its attack effects and its shadow from (T.base): its entry, with
+ * its model of the list in bm (may be NULL); NULL when the game has no such monster's model. */
+static const struct rb3d_entry *base_entry(const struct rb3d_model **bm)
+{
+	const struct rb3d_entry *e = rb3d_list_entry(&T.l, T.base);
+	int k = e ? model_index(T.base) : -1;
+	if (bm)
+		*bm = k >= 0 ? &T.l.m[k] : NULL;
+	return k >= 0 ? e : NULL;
+}
+
+/* The base beside the file's model in the fight, as a fight of three sets its first enemy: at its own
+ * size and place, playing its idle as the fight plays it. */
+static void place_beside(void)
+{
+	const struct rb3d_model *bm;
+	const struct rb3d_entry *be = base_entry(&bm);
+	if (!T.beside || !T.fighting || !be)
+		return;
+	const char *mot = NULL;
+	struct rb3d_play play;
+	for (int i = 0; i < be->nmotions; i++) {
+		if (be->motions[i].slot != 0)
+			continue;
+		int j = rb3d_model_mot(bm, be->motions[i].data);
+		if (j >= 0) {
+			mot = bm->mots_raw[j];
+			rb3d_fight_play(&be->motions[i], &play);
+		}
+		break;
+	}
+	float off[3] = { be->x, be->y, be->z };
+	char err[512] = "";
+	if (!rb3d_view_beside(T.v, bm->path, be->scale, off, be->make_shadow, be->shadow_bone_radius, mot, mot ? &play : NULL,
+	                      err, sizeof err))
+		snprintf(T.err, sizeof T.err, "%s", err);
+}
+
+/* A monster stands on the fight background chosen, as a fight sets it, at its entry's size (a model
+ * file at its Lua line's, its base beside it). */
 static void apply_fight(void)
 {
 	T.fighting = false;
@@ -551,10 +675,24 @@ static void apply_fight(void)
 	const char *bg = T.fight >= 0 ? T.l.m[T.fight].path : NULL;
 	char err[512] = "";
 	if (rb3d_view_fight(T.v, bg, e ? e->scale : 1, off, e ? e->make_shadow : true, e ? e->shadow_bone_radius : 0,
-	                    err, sizeof err))
+	                    err, sizeof err)) {
 		T.fighting = bg != NULL;
-	else
+		if (T.loaded == SEL_FILE)
+			place_beside();
+	} else {
 		snprintf(T.err, sizeof T.err, "%s", err);
+	}
+}
+
+/* A model file's place in a fight: in the middle place at the size its Lua line gives, casting its
+ * base's shadow. */
+static void file_entry(void)
+{
+	const struct rb3d_entry *be = base_entry(NULL);
+	memset(&T.fe, 0, sizeof T.fe);
+	T.fe.scale = T.fscale > 0 ? T.fscale : 1;
+	T.fe.make_shadow = be ? be->make_shadow : true;
+	T.fe.shadow_bone_radius = be ? be->shadow_bone_radius : 0;
 }
 
 static void set_entry(int no)
@@ -595,14 +733,93 @@ static void unload(void)
 	memset(&T.info, 0, sizeof T.info);
 }
 
+/* A shot of frame N is always the same picture: the motion on N, and the clock (which the UV scroll
+ * reads) at N's time from the motion's first frame. */
+static void shot_frame(void)
+{
+	int lo, hi;
+	frame_range(&lo, &hi);
+	int f = T.shot_frame_given ? T.shot_frame : lo;
+	if (f < lo || f > hi) {
+		snprintf(T.err, sizeof T.err, "Frame %d is not in the motion's frames, %d to %d", f, lo, hi);
+		f = f < lo ? lo : hi;
+	}
+	go_frame((float)f);
+	T.clock = (f - lo) * 1000.0 / FPS;
+}
+
+/* The model file in the view, once unload() has run. again: the file read again after a change, on the
+ * same choice (cur, by its moment or animation), frame and camera as before. */
+static void load_file(bool again, const struct choice *cur, float frame, bool playing)
+{
+	T.nent = 0;
+	T.entry = -1;
+	make_file_choices();
+	int c = T.shot ? T.shot_choice : -1;
+	for (int k = 0; again && cur && k < T.nch && c < 0; k++)
+		if (T.ch[k].game == cur->game && !strcmp(T.ch[k].name, cur->name) && (cur->game || !strcmp(T.ch[k].data, cur->data)))
+			c = k;
+	T.cur = c >= 0 && c < T.nch ? c : first_playable();
+	if (!again)
+		reset_camera();
+	T.last = igGetTime();
+	if (!ensure_view(T.vw > 0 ? T.vw : 640, T.vh > 0 ? T.vh : 480)) {
+		rb3d_set_mod_model(NULL, NULL);
+		mod_model_free(&T.old);
+		return;
+	}
+	rb3d_view_set_tries(T.v, NULL);
+	T.warnings_seen = 0;
+	if (!T.file.glb) {
+		rb3d_set_mod_model(NULL, NULL);
+		mod_model_free(&T.old);
+		snprintf(T.err, sizeof T.err, "RQ MOD refuses %s: %d %s, on the right", T.file.name, T.file.nerrors,
+		         plural(T.file.nerrors, "error", "errors"));
+		return;
+	}
+	/* the view builds the model from the file, as RQ MOD's engine builds a mod's */
+	rb3d_set_mod_model(MOD_MODEL_PATH, T.file.glb);
+	bool loaded = rb3d_view_load(T.v, MOD_MODEL_PATH, T.err, sizeof T.err);
+	mod_model_free(&T.old);   /* the view holds nothing of the file read before now */
+	if (!loaded)
+		return;
+	T.ok = true;
+	rb3d_view_info(T.v, &T.info);
+	if (T.fight >= 0)
+		apply_fight();
+	char fight_err[512];
+	snprintf(fight_err, sizeof fight_err, "%s", T.err);
+	play_choice(T.cur);
+	if (!T.err[0] && fight_err[0])
+		snprintf(T.err, sizeof T.err, "%s", fight_err);
+	if (T.shot && has_motion()) {
+		shot_frame();
+	} else if (again && has_motion() && !playing) {
+		go_frame(frame);
+		T.playing = false;
+	}
+}
+
 static void load(void)
 {
 	if (T.sel == T.loaded)
 		return;
+	bool again = T.sel == SEL_FILE && T.loaded == SEL_AGAIN;
+	struct choice cur = { 0 };
+	if (again && T.cur >= 0 && T.cur < T.nch)
+		cur = T.ch[T.cur];
+	float frame = T.frame;
+	bool playing = T.playing;
 	unload();
 	T.loaded = T.sel;
-	if (T.sel < 0)
+	if (T.sel == SEL_FILE) {
+		load_file(again, again ? &cur : NULL, frame, playing);
 		return;
+	}
+	if (T.sel < 0) {
+		mod_model_free(&T.old);
+		return;
+	}
 	const struct rb3d_model *m = &T.l.m[T.sel];
 	find_entries(T.sel);
 	T.entry = T.want_entry > 0 ? T.want_entry : m->entry;
@@ -619,6 +836,7 @@ static void load(void)
 	T.shot_tries = NULL;
 	T.warnings_seen = 0;
 	bool loaded = rb3d_view_load(T.v, m->path, T.err, sizeof T.err);
+	mod_model_free(&T.old);   /* a model file closed: the view holds nothing of it now */
 	tell_warnings();
 	if (!loaded)
 		return;
@@ -631,19 +849,8 @@ static void load(void)
 	play_choice(T.cur);
 	if (!T.err[0] && fight_err[0])
 		snprintf(T.err, sizeof T.err, "%s", fight_err);
-	if (T.shot && has_motion()) {
-		/* A shot of frame N is always the same picture: the motion on N, and the clock (which the UV
-		 * scroll reads) at N's time from the motion's first frame. */
-		int lo, hi;
-		frame_range(&lo, &hi);
-		int f = T.shot_frame_given ? T.shot_frame : lo;
-		if (f < lo || f > hi) {
-			snprintf(T.err, sizeof T.err, "Frame %d is not in the motion's frames, %d to %d", f, lo, hi);
-			f = f < lo ? lo : hi;
-		}
-		go_frame((float)f);
-		T.clock = (f - lo) * 1000.0 / FPS;
-	}
+	if (T.shot && has_motion())
+		shot_frame();
 }
 
 /* Loads the model shown again (with what is tried on it now), on the same motion, frame and fight. */
@@ -992,6 +1199,18 @@ static void view_controls(void)
 			igCheckbox("Fight camera", &T.fight_cam[0]);
 			if (igIsItemHovered(0))
 				igSetTooltip("The game's fight camera, its 40 degrees across the fight's view of 1024 by 378");
+			if (T.loaded == SEL_FILE && base_entry(NULL)) {
+				igSameLine(0, S(12));
+				if (igCheckbox("Its base beside it", &T.beside)) {
+					if (T.beside)
+						place_beside();
+					else
+						rb3d_view_beside(T.v, NULL, 1, NULL, false, 0, NULL, NULL, NULL, 0);
+				}
+				if (igIsItemHovered(0))
+					igSetTooltip("The game monster the file's model is based on, at its own size, where a fight of three\n"
+					             "sets its first enemy: the two sizes side by side");
+			}
 		}
 	} else if (m && m->kind == RB3D_BG) {
 		igSameLine(0, S(12));
@@ -1007,7 +1226,7 @@ static void view_controls(void)
 
 static void middle(void)
 {
-	const struct rb3d_model *m = T.sel >= 0 ? &T.l.m[T.sel] : NULL;
+	const struct rb3d_model *m = sel_model();
 	if (!m) {
 		igTextDisabled("Pick a model on the left.");
 		return;
@@ -1021,10 +1240,11 @@ static void middle(void)
 		red_text("This window cannot draw the 3D models: %s", T.why);
 		return;
 	}
+	bool file = T.sel == SEL_FILE;
 	if (T.ok)
 		dim("%d %s · %d %s · %d %s · %d %s", T.info.meshes, plural(T.info.meshes, "mesh", "meshes"), T.info.triangles,
 		    plural(T.info.triangles, "triangle", "triangles"), T.info.bones, plural(T.info.bones, "bone", "bones"), m->nmots,
-		    plural(m->nmots, "motion", "motions"));
+		    file ? plural(m->nmots, "animation", "animations") : plural(m->nmots, "motion", "motions"));
 	if (T.err[0])
 		red_text("%s", T.err);
 	if (!T.ok)
@@ -1658,8 +1878,320 @@ static void textures(const struct rb3d_model *m)
 	}
 }
 
+/* ---- a model file of a mod's own ---- */
+
+/* The file as the view's code takes a model: a monster's (Chara), its animations as its MOTs. */
+static void file_model(void)
+{
+	static char label[700], none[1] = "";
+	memset(&T.fm, 0, sizeof T.fm);
+	T.fm.kind = RB3D_CHARA;
+	T.fm.folder = T.file.stem;
+	T.fm.raw_folder = T.file.stem;
+	T.fm.path = MOD_MODEL_PATH;
+	snprintf(label, sizeof label, "a model of a mod's own, from %s", T.file.name);
+	T.fm.label = label;
+	T.fm.en = none;
+	T.fm.entry = T.fm.bg_no = T.fm.object = -1;
+	T.fm.mots = T.file.anim_names;
+	T.fm.mots_raw = T.file.anim_mots;
+	T.fm.nmots = T.file.nanims;
+	T.fm.has_pol = T.file.glb != NULL;
+	T.fm.pol_size = (uint32_t)T.file.bytes;
+}
+
+/* The animation each moment plays: one picked here that the file still has, else the one its name
+ * gives. prev (NULL for another file): the file read before, whose picks are kept by their names. */
+static void file_moments(const struct mod_model *prev)
+{
+	for (int k = 0; k < MOMENT_COUNT; k++) {
+		int a = -1;
+		if (prev && T.picked[k] && T.anim[k] >= 0 && T.anim[k] < prev->nanims)
+			a = mod_model_anim(&T.file, prev->anim_names[T.anim[k]]);
+		T.anim[k] = a >= 0 ? a : T.file.moment[k];
+		T.picked[k] = a >= 0 && a != T.file.moment[k];
+	}
+}
+
+/* Reads the file at path in the place of the one open (the same file keeps what was picked for it) and
+ * picks it, for load() to show. False with why when it does not read at all (the one open stays). */
+static bool open_file(const char *path, char *why, size_t n)
+{
+	init();
+	if (!G.h.red || !G.f.red || !T.l.n) {
+		snprintf(why, n, "%s has no 3D models: a model file opens with Rance Quest Magnum's folder", G.title);
+		return false;
+	}
+	load_prefs();
+	struct mod_model m;
+	if (!mod_model_open(path, &m, why, n))
+		return false;
+	bool again = T.file.path && !strcmp(T.file.path, m.path);
+	/* the view may still hold what it built from the file open: freed once it has loaded another */
+	mod_model_free(&T.old);
+	T.old = T.file;
+	T.file = m;
+	if (!again)
+		T.fscale = 1;
+	file_moments(again ? &T.old : NULL);
+	file_model();
+	file_entry();
+	T.seen = 0;
+	bool shown = T.sel == SEL_FILE && T.loaded == SEL_FILE;
+	T.sel = SEL_FILE;
+	T.loaded = again && shown ? SEL_AGAIN : SEL_NEW;
+	if (!T.file_fight && !T.shot) {
+		/* the first file opened stands in a fight beside its base, seen as a fight sees it */
+		T.file_fight = true;
+		int bg = rb3d_list_find(&T.l, RB3D_BG, DEFAULT_FIGHT);
+		for (int i = 0; bg < 0 && i < T.l.n; i++)
+			if (T.l.m[i].kind == RB3D_BG)
+				bg = i;
+		if (bg >= 0 && T.fight < 0) {
+			T.fight = bg;
+			T.fight_cam[0] = true;
+		}
+	}
+	return true;
+}
+
+static void reread_file(bool changed)
+{
+	char why[1200], *path = xstrdup(T.file.path);
+	if (open_file(path, why, sizeof why))
+		ui_status(changed ? "%s changed: read again" : "Read %s again", T.file.name);
+	else
+		ui_status("%s", why);   /* gone or not read: what was read stays */
+	free(path);
+}
+
+static void close_file(void)
+{
+	rb3d_set_mod_model(NULL, NULL);
+	mod_model_free(&T.old);
+	T.old = T.file;   /* freed once the view has loaded another model */
+	memset(&T.file, 0, sizeof T.file);
+	memset(&T.fm, 0, sizeof T.fm);
+	T.sel = T.n ? T.idx[0] : T.l.n ? 0 : -1;
+	T.scroll = true;
+}
+
+/* The file shown, looked at twice a second: read again when a change is still there at the next look,
+ * so a file still being written is not read half way. */
+static void look_at_file(void)
+{
+	if (!T.file.path || T.sel != SEL_FILE || T.shot)
+		return;
+	double now = igGetTime();
+	if (now < T.next_look)
+		return;
+	T.next_look = now + 0.5;
+	unsigned long long s = win_file_stamp(T.file.path);
+	if (!s || s == T.file.stamp) {
+		T.seen = 0;
+		return;
+	}
+	if (s != T.seen) {
+		T.seen = s;
+		return;
+	}
+	reread_file(true);
+}
+
+/* The moment k plays animation a: the Lua line's motions gets it unless its name gives it; the view
+ * plays it. */
+static void pick_moment(int k, int a)
+{
+	T.anim[k] = a;
+	T.picked[k] = a != T.file.moment[k];
+	if (T.loaded != SEL_FILE)
+		return;
+	make_file_choices();
+	int c = first_playable();
+	for (int i = 0; i < T.nch; i++)
+		if (T.ch[i].game && !strcmp(T.ch[i].name, moments[k].key)) {
+			c = i;
+			break;
+		}
+	play_choice(c);
+	T.playing = true;
+	T.last = igGetTime();
+}
+
+static void set_base(int model)
+{
+	T.base = model;
+	if (!T.shot) {
+		char v[16];
+		snprintf(v, sizeof v, "%d", model);
+		settings_set("3d_base", v);
+	}
+	file_entry();
+	if (T.fight >= 0)
+		apply_fight();
+}
+
+/* "100122 · Cockroach · gokiburi": a monster's model by its number. */
+static void base_label(int model, char *out, size_t n)
+{
+	const struct rb3d_entry *e = rb3d_list_entry(&T.l, model);
+	int k = e ? model_index(model) : -1;
+	if (k < 0) {
+		snprintf(out, n, "%d", model);
+		return;
+	}
+	const struct rb3d_model *m = &T.l.m[k];
+	snprintf(out, n, "%d · %s · %s", model, m->en[0] ? m->en : e->name && e->name[0] ? e->name : m->label, m->folder);
+}
+
+static void file_buttons(void)
+{
+	igSeparator();
+	if (T.ok && T.loaded == SEL_FILE) {
+		if (igButton("Save this frame as PNG...", v2(-1, 0)))
+			save_frame(&T.fm);
+		if (igIsItemHovered(0))
+			igSetTooltip("The view at its size, see-through where nothing is drawn");
+	}
+	if (igButton("Read the file again", v2(-1, 0)))
+		reread_file(false);
+	if (igIsItemHovered(0))
+		igSetTooltip("The tab reads it again by itself when the file changes (saved again from Blender)");
+	if (igButton("Close the file", v2(-1, 0)))
+		close_file();
+}
+
+static void moment_rows(const struct mod_model *f)
+{
+	for (int k = 0; k < MOMENT_COUNT; k++) {
+		const struct moment *mo = &moments[k];
+		int a = T.anim[k];
+		char prev[400];
+		if (a >= 0)
+			snprintf(prev, sizeof prev, "%s%s", f->anim_names[a], a == f->moment[k] ? "  (by its name)" : "");
+		else
+			snprintf(prev, sizeof prev, "%s", k == MOMENT_BIG_ATTACK ? "None: the attack plays" : "None");
+		igTextDisabled("%s", mo->title);
+		igSameLine(S(100), -1);
+		igSetNextItemWidth(-1);
+		igPushID_Int(k);
+		if (igBeginCombo("##moment", prev, ImGuiComboFlags_HeightLarge)) {
+			if (a < 0)
+				igSelectable_Bool(prev, true, ImGuiSelectableFlags_Disabled, v2(0, 0));
+			for (int i = 0; i < f->nanims; i++) {
+				char lab[400];
+				snprintf(lab, sizeof lab, "%s · %d %s%s", f->anim_names[i], f->anim_frames[i],
+				         plural(f->anim_frames[i], "frame", "frames"), i == f->moment[k] ? "  (by its name)" : "");
+				igPushID_Int(i);
+				if (igSelectable_Bool(lab, i == a, 0, v2(0, 0)))
+					pick_moment(k, i);
+				igPopID();
+			}
+			igEndCombo();
+		}
+		if (igIsItemHovered(0))
+			igSetTooltip("By default the animation named %s, or whose name ends in _%s (in any case)", mo->game, mo->game);
+		igPopID();
+		if (a < 0 && mo->needed)
+			red_text("No animation for %s: RQ MOD refuses it as a monster's model. Name one %s (or ending in _%s), "
+			         "or pick one here for the Lua line's motions.", mo->key, mo->game, mo->game);
+		else if (a >= 0 && a == f->moment[k] && f->others[k])
+			dim("%d more %s end in _%s: the first is taken.", f->others[k], plural(f->others[k], "animation", "animations"),
+			    mo->game);
+	}
+}
+
+static void base_row(void)
+{
+	char prev[400];
+	base_label(T.base, prev, sizeof prev);
+	igTextDisabled("Its base");
+	igSameLine(S(100), -1);
+	igSetNextItemWidth(-1);
+	if (igBeginCombo("##base", prev, ImGuiComboFlags_HeightLarge)) {
+		for (int no = 1; no < T.l.ne; no++) {
+			const struct rb3d_entry *e = &T.l.e[no];
+			if (!e->poly || model_index(100000 + no) < 0)
+				continue;
+			char lab[400];
+			base_label(100000 + no, lab, sizeof lab);
+			igPushID_Int(no);
+			if (igSelectable_Bool(lab, 100000 + no == T.base, 0, v2(0, 0)))
+				set_base(100000 + no);
+			igPopID();
+		}
+		igEndCombo();
+	}
+	if (igIsItemHovered(0))
+		igSetTooltip("The game monster whose model this one takes the place of (rq.monster.model's base): its\n"
+		             "attack effects and its shadow are this model's, and it stands beside it in a fight here");
+	igTextDisabled("Its size");
+	igSameLine(S(100), -1);
+	igSetNextItemWidth(-1);
+	if (igDragFloat("##scale", &T.fscale, 0.01f, 0.01f, 50.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) {
+		file_entry();
+		if (T.fight >= 0)
+			apply_fight();
+	}
+	if (igIsItemHovered(0))
+		igSetTooltip("rq.monster.model's scale: 1 draws the file's metres as they are. Drag, or double-click to type.");
+}
+
+static void right_file(void)
+{
+	const struct mod_model *f = &T.file;
+	igSeparatorText(f->name);
+	fact("Kind", "A model of a mod's own (glTF)");
+	fact("File", "%s", f->path);
+	fact("Size", "%.1f KB", f->bytes / 1024.0);
+	if (f->nproblems) {
+		igSeparatorText(f->nerrors ? "Why RQ MOD refuses it" : "Left out, as RQ MOD loads it");
+		for (int i = 0; i < f->nproblems; i++) {
+			if (f->problems[i].error)
+				red_text("%s", f->problems[i].text);
+			else
+				dim("%s", f->problems[i].text);
+		}
+	}
+	if (!f->glb) {
+		dim("Fix it and save the file again: the tab reads it again by itself.");
+		file_buttons();
+		return;
+	}
+	igSeparatorText("The model");
+	fact("Meshes", "%d, with %d %s and %d %s", f->meshes, f->triangles, plural(f->triangles, "triangle", "triangles"),
+	     f->materials, plural(f->materials, "material", "materials"));
+	if (f->bones)
+		fact("Bones", "%d: %s", f->bones, f->skinned ? "a skin" : "nodes that move");
+	else
+		fact("Bones", "none: a still model");
+	fact("Pictures", "%d", f->pictures);
+	fact("Its box", "%.2f across, %.2f up, %.2f deep (metres)", f->size[0], f->size[1], f->size[2]);
+	if (f->walk_mesh)
+		fact("Walk mesh", "a room's floor (not drawn)");
+	fact("Animations", "%d", f->nanims);
+	for (int i = 0; i < f->nanims; i++)
+		dim("%s · %d %s, %.2f s", f->anim_names[i], f->anim_frames[i], plural(f->anim_frames[i], "frame", "frames"),
+		    f->anim_frames[i] / FPS);
+	igSeparatorText("As a monster");
+	moment_rows(f);
+	base_row();
+	if (G.rq) {
+		igSeparatorText("From a mod");
+		dim("The file in the mod's models folder, as the model of a mod's monster:");
+		char line[2400];
+		mod_model_monster_line(f, T.base, T.fscale, T.anim, line, sizeof line);
+		ui_lua_line("file-model", line);
+	}
+	file_buttons();
+}
+
 static void right(void)
 {
+	if (T.sel == SEL_FILE) {
+		right_file();
+		return;
+	}
 	if (T.sel < 0)
 		return;
 	const struct rb3d_model *m = &T.l.m[T.sel];
@@ -1754,8 +2286,42 @@ static int pos_of(int i)
 	return -1;
 }
 
+/* The button that opens a model file, and the file open as the list's first row. */
+static void file_row(void)
+{
+	if (igButton("Open a model file (.glb, .gltf)...", v2(-1, 0))) {
+		char path[2048];
+		if (win_pick_open("Open a model of a mod's own", "glTF models (.glb, .gltf)", "*.glb;*.gltf", path, sizeof path))
+			tab3d_open_file(path);
+	}
+	if (igIsItemHovered(0))
+		igSetTooltip("A model made for a mod, read and checked as RQ MOD reads one, drawn as the game draws it\n"
+		             "and read again each time the file changes. A file dropped on the window opens too.");
+	if (!T.file.path)
+		return;
+	float rh = igGetTextLineHeightWithSpacing() * 2;
+	V2 pos = igGetCursorScreenPos();
+	if (igSelectable_Bool("##file", T.sel == SEL_FILE, 0, v2(0, rh - S(4))))
+		T.sel = SEL_FILE;
+	ImDrawList *dl = igGetWindowDrawList();
+	ImDrawList_AddText_Vec2(dl, v2(pos.x + S(4), pos.y + S(2)), igGetColorU32_Col(ImGuiCol_Text, 1), T.file.name, NULL);
+	char sub[200];
+	int notes = T.file.nproblems - T.file.nerrors;
+	if (T.file.nerrors)
+		snprintf(sub, sizeof sub, "RQ MOD refuses it: %d %s", T.file.nerrors, plural(T.file.nerrors, "error", "errors"));
+	else if (notes)
+		snprintf(sub, sizeof sub, "A mod's model · %d %s · %d %s", T.file.nanims, plural(T.file.nanims, "animation", "animations"),
+		         notes, plural(notes, "note", "notes"));
+	else
+		snprintf(sub, sizeof sub, "A mod's model · %d %s", T.file.nanims, plural(T.file.nanims, "animation", "animations"));
+	ImU32 col = T.file.nerrors ? igGetColorU32_Vec4(v4(1, 0.45f, 0.4f, 1)) : igGetColorU32_Col(ImGuiCol_TextDisabled, 1);
+	ImDrawList_AddText_Vec2(dl, v2(pos.x + S(4), pos.y + rh / 2), col, sub, NULL);
+	igSeparator();
+}
+
 static void left_panel(void)
 {
+	file_row();
 	char preview[128];
 	if (T.kind < 0)
 		snprintf(preview, sizeof preview, "All kinds (%d)", T.l.n);
@@ -1848,13 +2414,15 @@ void tab_3d(void)
 	init();
 	load_prefs();
 	refilter();
+	/* the list's keys (not while the model file is shown: a click on a row goes back to the list) */
 	int pos = pos_of(T.sel);
 	if (pos < 0 && T.n)
 		pos = 0;
-	if (ui_nav_keys(&pos, T.n)) {
+	if (T.sel != SEL_FILE && ui_nav_keys(&pos, T.n)) {
 		T.sel = T.idx[pos];
 		T.scroll = true;
 	}
+	look_at_file();
 	load();
 	advance();
 	keys();
@@ -1918,11 +2486,12 @@ bool tab3d_shot(const struct shot3d *s, char *err, size_t n)
 	T.shot = true;
 	T.playing = false;
 	T.prefs = true;   /* the settings file's choices do not change a shot */
-	if (T.sel < 0) {
+	bool file = T.sel == SEL_FILE;
+	if (T.sel < 0 && !file) {
 		snprintf(err, n, "%s has no 3D models", G.title);
 		return false;
 	}
-	const struct rb3d_model *m = &T.l.m[T.sel];
+	const struct rb3d_model *m = file ? &T.fm : &T.l.m[T.sel];
 	if (s->fight) {
 		if (m->kind != RB3D_CHARA) {
 			snprintf(err, n, "--fight takes a model of Chara (a monster's); %s is in %s", m->folder, rb3d_kind_folders[m->kind]);
@@ -1941,16 +2510,32 @@ bool tab3d_shot(const struct shot3d *s, char *err, size_t n)
 	T.d.walk = s->walk;
 	T.d.skeleton = s->bones;
 	/* The motion is checked here, with the list, before the window opens (in the entry a model's
-	 * number picked). */
-	T.entry = T.want_entry > 0 ? T.want_entry : m->entry;
-	make_choices(m);
+	 * number picked; a model file's moment or animation). */
+	if (file) {
+		if (s->ntries) {
+			snprintf(err, n, "--texture and --colors try PNGs on a game model's textures; %s has pictures of its own",
+			         T.file.name);
+			return false;
+		}
+		make_file_choices();
+	} else {
+		T.entry = T.want_entry > 0 ? T.want_entry : m->entry;
+		make_choices(m);
+	}
 	int c = s->motion ? choice_named(s->motion) : first_playable();
 	if (c < 0) {
-		snprintf(err, n, "%s has no motion named %s", m->folder, s->motion);
+		if (file)
+			snprintf(err, n, "%s has no animation named %s (or a moment: idle, attack, big_attack, damage, or none)",
+			         T.file.name, s->motion);
+		else
+			snprintf(err, n, "%s has no motion named %s", m->folder, s->motion);
 		return false;
 	}
 	if (T.ch[c].mot == MOT_MISSING) {
-		snprintf(err, n, "the motion %s names a MOT that is not in %s", s->motion, m->folder);
+		if (file)
+			snprintf(err, n, "%s has no animation for %s", T.file.name, T.ch[c].name);
+		else
+			snprintf(err, n, "the motion %s names a MOT that is not in %s", s->motion, m->folder);
 		return false;
 	}
 	if (s->frame_given && T.ch[c].mot < 0) {
@@ -1965,6 +2550,50 @@ bool tab3d_shot(const struct shot3d *s, char *err, size_t n)
 	T.shot_tries = NULL;
 	if (s->ntries && !(T.shot_tries = tries_from_args(m->path, s->tries, s->ntries, err, n)))
 		return false;
+	return true;
+}
+
+bool tab3d_open_file(const char *path)
+{
+	char why[1200];
+	if (!open_file(path, why, sizeof why)) {
+		ui_status("%s", why);
+		return false;
+	}
+	UI.want_tab = TAB_3D;
+	if (T.file.glb)
+		ui_status("Opened %s", T.file.name);
+	else
+		ui_status("RQ MOD refuses %s: why is on the right", T.file.name);
+	return true;
+}
+
+bool tab3d_file_shot(const char *path, int base, float scale, char *err, size_t n)
+{
+	init();
+	T.shot = true;
+	T.prefs = true;   /* the settings file's choices do not change a shot */
+	if (!open_file(path, err, n))
+		return false;
+	if (!T.file.glb) {
+		const char *first = "";
+		for (int i = 0; i < T.file.nproblems && !first[0]; i++)
+			if (T.file.problems[i].error)
+				first = T.file.problems[i].text;
+		snprintf(err, n, "RQ MOD refuses %s: %s%s", T.file.name, first,
+		         T.file.nerrors > 1 ? " (and more: --check-model lists them)" : "");
+		return false;
+	}
+	if (base > 0) {
+		if (!rb3d_list_entry(&T.l, base) || model_index(base) < 0 || base <= 100000) {
+			snprintf(err, n, "--base %d: %s has no monster's model numbered so (100001...)", base, G.title);
+			return false;
+		}
+		T.base = base;
+	}
+	T.beside = base >= 0;
+	T.fscale = scale > 0 ? scale : 1;
+	file_entry();
 	return true;
 }
 
@@ -2069,7 +2698,7 @@ const char *tab3d_error(void)
 {
 	if (T.no_view)
 		return T.why[0] ? T.why : "No 3D view";
-	if (T.sel >= 0 && T.loaded == T.sel && !T.ok)
+	if ((T.sel >= 0 || T.sel == SEL_FILE) && T.loaded == T.sel && !T.ok)
 		return T.err[0] ? T.err : "The model did not load";
 	return T.err;
 }

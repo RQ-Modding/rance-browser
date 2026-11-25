@@ -58,5 +58,15 @@
 #define LUA_COLOR_SATURATION "saturation = %s"
 /* rq.TextureColors: the factor on each point's lightness */
 #define LUA_COLOR_LIGHTNESS "lightness = %s"
+/* rq.monster.model(def): a model of a mod's own from its glTF file in the mod's folder, for a mod's
+ * monster (the keys after file: LUA_MODEL_SCALE, LUA_MODEL_MOTIONS) */
+#define LUA_MONSTER_FILE    "rq.monster.model({ id = \"mymod:%s\", base = %d, file = \"models/%s\"%s })"
+/* rq.ModelDef: the size a model of the mod's own is drawn at */
+#define LUA_MODEL_SCALE     ", scale = %s"
+/* rq.ModelDef: the file's animation each moment of a fight plays, where it is not the one taken by
+ * its name (motions: rq.ModelMotions; the entries: LUA_MODEL_MOTION) */
+#define LUA_MODEL_MOTIONS   ", motions = { %s }"
+/* rq.ModelMotions: a moment of a fight and the file's animation it plays */
+#define LUA_MODEL_MOTION    "%s = \"%s\""
 
 #endif

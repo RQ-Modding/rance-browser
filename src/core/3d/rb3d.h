@@ -2,7 +2,7 @@
  * model of the game's ReignData.red into a texture as Rance Quest's TapirEngine draws it, and the
  * list of the game's models with the names its tables give them (rb3d_models.c). The rest of the
  * browser includes only this header, so no header of the copy (its OpenGL, cglm, the engine's
- * types) reaches it.
+ * types) reaches it, and rq_glb.h, the copy's reader of a mod's model, which has none of them.
  *
  * Every view call runs on the thread that owns the GL context, with it current. */
 #ifndef RB3D_H
@@ -153,6 +153,25 @@ bool rb3d_view_load(struct rb3d_view *v, const char *path, char *err, size_t n);
  * bone radius. bg_path NULL takes the background away and puts the model back at the origin. */
 bool rb3d_view_fight(struct rb3d_view *v, const char *bg_path, float scale, const float offset[3],
                      bool make_shadow, float shadow_bone_radius, char *err, size_t n);
+
+/* A game monster beside the model in the fight, as a fight of three sets its first enemy (the model
+ * being its second): in the left place, turned as that place turns it, at scale and offset (its
+ * MonsterInfo スケール and 位置), playing its motion (a MOT of its folder by its name in the archive's
+ * bytes, as rb3d_view_motion takes it; NULL: none) as play says, casting its shadow while the motion
+ * plays when make_shadow says so. Only on a fight background. path NULL takes it away, as does
+ * rb3d_view_fight and rb3d_view_load. False with a message when it does not load; the fight stays. */
+bool rb3d_view_beside(struct rb3d_view *v, const char *path, float scale, const float offset[3], bool make_shadow,
+                      float shadow_bone_radius, const char *motion, const struct rb3d_play *play, char *err, size_t n);
+bool rb3d_view_has_beside(const struct rb3d_view *v);
+
+/* A model of a mod's own, read from its glTF file by the copy of RQ MOD's reader (rq_glb.h, which
+ * holds no OpenGL): rb3d_view_load(v, path) builds it from glb in the place of the game's files, as
+ * RQ MOD's engine builds a mod's model, and its animations play by their names in Shift-JIS (as
+ * rq_glb_mot names them). path is a model's path no game model has, with RQ MOD's mark for a mod's
+ * model ("Data\\PolyData\\Chara\\*g1\\slime"). One at a time; NULL, NULL takes it away. glb stays the
+ * caller's, kept while a view may load it or play its animations. */
+struct rq_glb;
+void rb3d_set_mod_model(const char *path, struct rq_glb *glb);
 
 /* Plays a motion of the model's folder, by its MOT's name in the archive's bytes ("gokiburi_taiki"),
  * with its .txa if the folder has one; NULL or "" stops it: the model in its rest pose. It plays the

@@ -544,6 +544,7 @@ struct rb3d_view {
 	struct RE_plugin *plugin;
 	int inst;                 /* the model's instance, or -1 */
 	int bg;                   /* the fight background's instance, or -1 */
+	int beside;               /* a game monster beside the model in the fight (rb3d_view_beside), or -1 */
 	char *bg_path;            /* its path, kept in the plugin's cache when another model loads */
 	/* the motion */
 	int play_state;           /* how it plays: RE_MOTION_STATE_LOOP or _NOLOOP */
@@ -628,7 +629,7 @@ struct rb3d_view *rb3d_view_new(const char *red_path_in, int w, int h, char *err
 	}
 	struct rb3d_view *v = xcalloc(1, sizeof *v);
 	v->sprite = sp;
-	v->inst = v->bg = -1;
+	v->inst = v->bg = v->beside = -1;
 	v->play_state = RE_MOTION_STATE_LOOP;
 	sprite_taken[sp] = true;
 	memset(&sprites[sp], 0, sizeof sprites[sp]);
@@ -732,6 +733,13 @@ static void drop_background(struct rb3d_view *v)
 	if (v->bg >= 0)
 		RE_release_instance(v->plugin, v->bg);
 	v->bg = -1;
+}
+
+static void drop_beside(struct rb3d_view *v)
+{
+	if (v->beside >= 0)
+		RE_release_instance(v->plugin, v->beside);
+	v->beside = -1;
 }
 
 static void drop_model(struct rb3d_view *v)
@@ -965,6 +973,8 @@ static void load_fn(void *arg)
 
 bool rb3d_view_load(struct rb3d_view *v, const char *path, char *err, size_t n)
 {
+	/* the load frees every model the plugin keeps but the background's: the monster beside goes too */
+	drop_beside(v);
 	drop_background(v);
 	drop_model(v);
 	v->plugin->shadow_mode = 0;
@@ -1013,6 +1023,7 @@ static void fight_fn(void *arg)
 	struct rb3d_view *v = a->v;
 	struct RE_plugin *p = v->plugin;
 	struct RE_instance *inst = view_inst(v);
+	drop_beside(v);
 	drop_background(v);
 	free(v->bg_path);
 	v->bg_path = NULL;
@@ -1068,6 +1079,100 @@ bool rb3d_view_fight(struct rb3d_view *v, const char *bg_path, float scale, cons
 		return false;
 	}
 	return true;
+}
+
+struct beside_args {
+	struct rb3d_view *v;
+	const char *path;
+	float scale;
+	vec3 offset;
+	bool make_shadow;
+	float radius;
+	const char *motion;
+	const struct rb3d_play *play;
+	bool ok;
+};
+
+/* As CMonsterList's Align sets the first enemy of a fight of three: in the left place, (-1, 0.004, 0)
+ * with its offset and 0.004 more on y, at its scale, turned by the place's angle (-15, which the
+ * engine's SetInstanceAngle turns over), receiving no shadow. */
+static void beside_fn(void *arg)
+{
+	struct beside_args *a = arg;
+	struct rb3d_view *v = a->v;
+	struct RE_plugin *p = v->plugin;
+	drop_beside(v);
+	if (!a->path) {
+		a->ok = true;
+		return;
+	}
+	int no = RE_create_instance(p);
+	struct RE_instance *inst = p->instances[no];
+	v->beside = no;
+	RE_instance_set_type(inst, RE_ITYPE_SKINNED);
+	if (!RE_instance_load(inst, a->path) || !inst->model)
+		return;
+	if (inst->model->nr_bones == 0) {
+		RE_release_instance(p, no);
+		no = RE_create_instance(p);
+		inst = p->instances[no];
+		v->beside = no;
+		RE_instance_set_type(inst, RE_ITYPE_STATIC);
+		if (!RE_instance_load(inst, a->path) || !inst->model)
+			return;
+	}
+	inst->draw = true;
+	inst->draw_shadow = false;
+	inst->pos[0] = -1.0f + a->offset[0];
+	inst->pos[1] = 0.004f + a->offset[1] + 0.004f;
+	inst->pos[2] = -a->offset[2];
+	inst->yaw = 15.0f;
+	glm_vec3_broadcast(a->scale, inst->scale);
+	inst->shadow_volume_bone_radius = a->radius;
+	inst->local_transform_needs_update = true;
+	rest_bones(inst);
+	/* a boned model in its rest pose has no sphere to cast its shadow from: it casts one only while
+	 * its motion plays, as in a fight */
+	inst->make_shadow = false;
+	if (a->motion && a->motion[0] && a->play && inst->type == RE_ITYPE_SKINNED) {
+		if (!RE_instance_load_motion(inst, a->motion) || !inst->motion)
+			return;
+		RE_motion_set_frame_range(inst->motion, (float)a->play->begin, (float)a->play->end);
+		RE_motion_set_loop_frame_range(inst->motion, (float)a->play->loop_begin, (float)a->play->loop_end);
+		RE_motion_set_state(inst->motion, a->play->loop ? RE_MOTION_STATE_LOOP : RE_MOTION_STATE_NOLOOP);
+		RE_motion_set_frame(inst->motion, (float)a->play->start);
+		inst->make_shadow = a->make_shadow;
+	} else if (inst->type == RE_ITYPE_STATIC) {
+		inst->make_shadow = a->make_shadow;
+	}
+	a->ok = true;
+}
+
+bool rb3d_view_beside(struct rb3d_view *v, const char *path, float scale, const float offset[3], bool make_shadow,
+                      float shadow_bone_radius, const char *motion, const struct rb3d_play *play, char *err, size_t n)
+{
+	struct beside_args a = { v, path, scale > 0 ? scale : 1, { 0, 0, 0 }, make_shadow, shadow_bone_radius, motion, play,
+	                         false };
+	if (offset)
+		glm_vec3_copy((float *)offset, a.offset);
+	if (err && n)
+		err[0] = 0;
+	if (path && v->bg < 0) {
+		snprintf(err, n, "a monster stands beside the model only in a fight: set a fight background first");
+		return false;
+	}
+	if (!rb3d_guard(beside_fn, &a, err, n) || !a.ok) {
+		drop_beside(v);
+		if (err && n && !err[0])
+			snprintf(err, n, "%s: no model there, or it or its motion does not read", path);
+		return false;
+	}
+	return true;
+}
+
+bool rb3d_view_has_beside(const struct rb3d_view *v)
+{
+	return instance_at(v, v->beside) != NULL;
 }
 
 struct motion_args {
@@ -1266,6 +1371,13 @@ static void place_camera(struct rb3d_view *v, const struct rb3d_draw *d, int w, 
 		by_walk = walk_box(v, inst, box);
 		if (!by_walk && !moving_box(v, inst, box))
 			world_box(inst, box);
+	}
+	/* the monster beside it in the frame too: the two side by side are the point */
+	struct RE_instance *beside = instance_at(v, v->beside);
+	if (beside && beside->model && inst && inst->model && !by_walk) {
+		vec3 other[2];
+		world_box(beside, other);
+		glm_aabb_merge(box, other, box);
 	}
 	vec3 c;
 	glm_vec3_center(box[0], box[1], c);

@@ -35,12 +35,6 @@ struct rb3d_uv_counts {
 };
 bool rb3d_view_uv_check(struct rb3d_view *v, struct rb3d_uv_counts *c, char *why, size_t n);
 
-/* A model of a mod's own (the copy of RQ MOD's rq_glb.h): a view loading path builds it from glb in
- * the place of the game's files, as the engine's RE_mod_model does for a mod's model (rb3d.c). One at
- * a time; NULL, NULL takes it away. The browser keeps glb, which stays the caller's. */
-struct rq_glb;
-void rb3d_set_mod_model(const char *path, struct rq_glb *glb);
-
 /* The round trip's one camera: view dst frames the box src's motion fills (set_motion_box), as each
  * view would frame its own, made from the points of its own POL (rb3d.c). */
 void rb3d_view_share_box(struct rb3d_view *dst, const struct rb3d_view *src);

@@ -160,6 +160,8 @@ struct shot3d {
 	bool walk, bones;     /* the walk mesh's and the skeleton's lines */
 	const struct try_arg *tries;   /* --texture: PNGs tried on the model's textures */
 	int ntries;
+	bool room;            /* --room: a room's file seen from above, north at the top */
+	bool map_camera;      /* --map-camera: a room's file by the game's camera on a quest's map */
 };
 /* Checked against the model picked; false with a message. */
 bool tab3d_shot(const struct shot3d *s, char *err, size_t n);
@@ -188,9 +190,10 @@ void tab3d_open_model(int model);          /* the 3D tab on the model, with its 
 bool tab3d_open_file(const char *path);
 /* --shot 3d's --model, before tab3d_shot: the file at path opened in the 3D tab, base the game model
  * (100001...) whose attack effects and shadow it takes, beside it in a fight (0: the Cockroach's,
- * -1: none beside it), scale the size its Lua line gives (0: 1). False with a message: the file does
- * not read, RQ MOD refuses it, or the base is no monster's model. */
-bool tab3d_file_shot(const char *path, int base, float scale, char *err, size_t n);
+ * -1: none beside it), scale the size its Lua line gives (0: 1); room (--room) read as a room's file,
+ * else as the tab reads a file (a room when it is one). False with a message: the file does not
+ * read, RQ MOD refuses it, or the base is no monster's model. */
+bool tab3d_file_shot(const char *path, int base, float scale, bool room, char *err, size_t n);
 
 /* ---- a model of a mod's own (mod_model.c, with the 3D view) ---- */
 
@@ -211,6 +214,7 @@ struct mod_problem {
 	bool error;           /* RQ MOD refuses the file; else a note: it loads, something left out */
 	char *text;
 };
+#define ROOM_CELLS 50     /* a room's cells a side, as RQ MOD's rq.dungeon.grid counts them */
 
 /* A glTF file read and checked as RQ MOD reads a mod's model, by the copy of its reader. */
 struct rq_glb;
@@ -238,7 +242,22 @@ struct mod_model {
 	char *game_folder;        /* the game model's folder: gokiburi */
 	char *game_path;          /* its path in the archive's bytes, as the 3D view loads it */
 	int moved;                /* the game model's bones the file moves (bones: all of them) */
+	/* a room's file (mod_model_open_room), read as RQ MOD reads rq.dungeon.room's file, its markers
+	 * checked against its walk mesh as the call checks them (problems has both) */
+	bool room;
+	bool no_walk;             /* read as a room, it has no walk mesh (so it is no room) */
+	int walk_triangles, walk_points, walk_joined, walk_dropped;
+	int floor, reached;       /* the cells on its walk mesh, and those the start reaches */
+	unsigned char *cells;     /* ROOM_CELLS squared (cells[x + 50 z]): 0 off the walk mesh, 1 floor, 2
+	                             floor the start reaches; NULL when the reader refused it */
+	float *heights;           /* the walk mesh's height at each floor cell's centre */
+	bool start_given;         /* no start in the file: the lines give one, start_x, start_z (the floor
+	                             cell nearest the middle of the floor), and the view's reach is from it */
+	int start_x, start_z;
+	int given_errors;         /* with that start: RQ MOD's errors for the call the line makes */
 };
+/* The path the 3D view loads a mod's room from: RQ MOD's mark for one, under the rooms' folder. */
+#define MOD_ROOM_PATH "Data\\PolyData\\Map\\*g1\\mod_room"
 /* The path the 3D view loads a mod's model from (rb3d_set_mod_model): RQ MOD's mark for one. */
 #define MOD_MODEL_PATH "Data\\PolyData\\Chara\\*g1\\mod_model"
 /* Reads the file at path (UTF-8) and checks it; a .gltf's files are read from its folder, none from
@@ -252,6 +271,22 @@ struct aar_archive;
 struct rb3d_model;
 bool mod_model_open_moves(const char *path, struct aar_archive *red, const struct rb3d_model *game,
                           struct mod_model *out, char *why, size_t n);
+/* The same as rq.dungeon.room reads a room's file: its walk mesh required, its markers read from its
+ * empties and checked as the call checks them. */
+bool mod_model_open_room(const char *path, struct mod_model *out, char *why, size_t n);
+/* As the 3D tab reads a file: as a room when room is 1, as a model when 0; -1 by the file: a room
+ * when it is in a folder named rooms, when its read as a room takes it, or when that read refuses
+ * its walk mesh while a model's read takes the file; else a model. */
+bool mod_model_open_auto(const char *path, int room, struct mod_model *out, char *why, size_t n);
+/* A room's markers as the view and the lines take them: the file's, with the lines' start when the
+ * file has none (start_given); out's spots and wide spots are the file's, not to be freed. False for a
+ * file that is no room the reader took. */
+struct rq_glb_marks;
+bool mod_model_room_marks(const struct mod_model *m, struct rq_glb_marks *out);
+/* The Lua line that makes the file a room of the mod's (rq.dungeon.room), with a start when the file
+ * has none; and an area of a quest's map on it (rq.QuestMap's areas), with the exits it has. */
+void mod_model_room_line(const struct mod_model *m, char *out, size_t n);
+void mod_model_area_line(const struct mod_model *m, char *out, size_t n);
 void mod_model_free(struct mod_model *m);
 /* The animation of the file named name (UTF-8, as the file names it), or -1. */
 int mod_model_anim(const struct mod_model *m, const char *name);
@@ -270,9 +305,11 @@ void mod_model_look_line(const struct mod_model *m, char *out, size_t n);
 void mod_model_figure_line(const struct mod_model *m, char *out, size_t n);
 /* --check-model FILE: the file read and checked as RQ MOD reads a mod's model, its problems and what it
  * is printed (out_path: also as JSON); with a game folder (dir, may be NULL), also loaded by the 3D
- * view and each animation played and drawn through every frame. 0 when RQ MOD takes it, 3 when it
- * refuses it (or the view could not draw what the reader took), 1 when it could not be checked. */
-int run_check_model(const char *dir, const char *file, const char *out_path, const char *moves_for);
+ * view and each animation played and drawn through every frame. room (--room): read as RQ MOD reads
+ * a room's file (rq.dungeon.room), its walk mesh, floor and markers printed, and drawn with its cells
+ * and markers from above and by the map's camera. 0 when RQ MOD takes it, 3 when it refuses it (or
+ * the view could not draw what the reader took), 1 when it could not be checked. */
+int run_check_model(const char *dir, const char *file, const char *out_path, const char *moves_for, bool room);
 
 /* A batch save, a few files per frame with a progress window (tab_pictures.c). */
 typedef bool (*batch_fn)(int i, const char *dir);

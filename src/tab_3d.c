@@ -59,11 +59,12 @@ bool tab3d_open_file(const char *path)
 	ui_status("This build has no 3D view: %s does not open", path);
 	return false;
 }
-bool tab3d_file_shot(const char *path, int base, float scale, char *err, size_t n)
+bool tab3d_file_shot(const char *path, int base, float scale, bool room, char *err, size_t n)
 {
 	(void)path;
 	(void)base;
 	(void)scale;
+	(void)room;
 	snprintf(err, n, "this build has no 3D view");
 	return false;
 }
@@ -71,6 +72,7 @@ bool tab3d_file_shot(const char *path, int base, float scale, char *err, size_t 
 #else
 
 #include "rb3d.h"
+#include "rq_glb.h"
 
 #define MOT_MISSING (-2)   /* a motion of the game's whose MOT the folder lacks */
 #define MAX_ENTRIES 64
@@ -163,8 +165,13 @@ static struct {
 	double next_look;          /* igGetTime when the file is next looked at for a change */
 	unsigned long long seen;   /* a change seen at the last look: read when it is still there */
 	bool file_fight;           /* a file was put in a fight once (the first file opened is) */
+	/* a room's file (T.file.room): how the file is read, and what stands on it */
+	int room_mode;             /* -1 by the file (a room when it is one), 1 as a room, 0 as a model */
+	bool figure;               /* Rance's figure at the start, for the room's size */
+	bool shot_top;             /* --shot --room: the room from above, once loaded */
 } T = { .kind = -1, .dirty = true, .sel = -1, .loaded = -1, .entry = -1, .want_entry = -1, .cur = -1, .fight = -1,
-        .playing = true, .why_row = -1, .base = DEFAULT_BASE, .beside = true, .fscale = 1 };
+        .playing = true, .why_row = -1, .base = DEFAULT_BASE, .beside = true, .fscale = 1, .room_mode = -1,
+        .figure = true };
 
 static int model_index(int model);
 
@@ -218,6 +225,7 @@ static void init(void)
 		return;
 	T.inited = true;
 	rb3d_draw_default(&T.d, RB3D_CHARA);
+	T.d.cells = T.d.marks = true;   /* a room's, drawn on a room's file */
 	T.fight_cam[1] = true;   /* a background is seen from where a fight sees it */
 	T.under = UNDER_SQUARES;
 	if (!G.h.red)
@@ -404,6 +412,10 @@ static void make_file_choices(void)
 	free(T.ch);
 	T.ch = xcalloc(f->nanims + MOMENT_COUNT + 2, sizeof *T.ch);
 	T.nch = 0;
+	if (f->room) {
+		add_choice("None", "none", "", -1, NULL);   /* a room's animations are left out */
+		return;
+	}
 	char head[240], label[sizeof T.ch[0].label];
 	for (int k = 0; k < MOMENT_COUNT; k++) {
 		int a = T.anim[k];
@@ -748,6 +760,41 @@ static void shot_frame(void)
 	T.clock = (f - lo) * 1000.0 / FPS;
 }
 
+/* Rance's figure at the room's start, as the game makes the party's figure on a quest's map (the
+ * model table's 200, at its size, facing as the start faces, playing its idle); none when it is off
+ * or the start is on no floor. */
+static void place_figure(void)
+{
+	char err[512] = "";
+	float at[3];
+	int fig;
+	const char *mot;
+	struct rb3d_play play;
+	float scale;
+	struct rq_glb_marks marks;
+	if (!T.figure || !T.v || !mod_model_room_marks(&T.file, &marks) || !rb3d_view_room_start(T.v, at) ||
+	    !rb3d_list_figure(&T.l, &fig, &mot, &play, &scale)) {
+		rb3d_view_figure(T.v, NULL, 1, NULL, 'S', NULL, NULL, NULL, 0);
+		return;
+	}
+	if (!rb3d_view_figure(T.v, T.l.m[fig].path, scale, at, marks.facing, mot, mot ? &play : NULL, err, sizeof err))
+		snprintf(T.err, sizeof T.err, "Rance's figure (%s): %s", T.l.m[fig].folder, err);
+}
+
+/* A room's cells and markers on the view, as the file has them (with the lines' start when it has
+ * none), and Rance at its start. */
+static void place_room(void)
+{
+	struct rq_glb_marks marks;
+	if (!T.v || !T.file.room || !T.file.cells || !mod_model_room_marks(&T.file, &marks)) {
+		if (T.v)
+			rb3d_view_set_room(T.v, NULL, NULL, NULL);
+		return;
+	}
+	rb3d_view_set_room(T.v, T.file.cells, T.file.heights, &marks);
+	place_figure();
+}
+
 /* The model file in the view, once unload() has run. again: the file read again after a change, on the
  * same choice (cur, by its moment or animation), frame and camera as before. */
 static void load_file(bool again, const struct choice *cur, float frame, bool playing)
@@ -762,6 +809,10 @@ static void load_file(bool again, const struct choice *cur, float frame, bool pl
 	T.cur = c >= 0 && c < T.nch ? c : first_playable();
 	if (!again)
 		reset_camera();
+	if (T.shot && T.shot_top && T.file.room) {
+		T.d.yaw = 0;
+		T.d.pitch = -90;
+	}
 	T.last = igGetTime();
 	if (!ensure_view(T.vw > 0 ? T.vw : 640, T.vh > 0 ? T.vh : 480)) {
 		rb3d_set_mod_model(NULL, NULL);
@@ -778,13 +829,15 @@ static void load_file(bool again, const struct choice *cur, float frame, bool pl
 		return;
 	}
 	/* the view builds the model from the file, as RQ MOD's engine builds a mod's */
-	rb3d_set_mod_model(MOD_MODEL_PATH, T.file.glb);
-	bool loaded = rb3d_view_load(T.v, MOD_MODEL_PATH, T.err, sizeof T.err);
+	const char *at = T.file.room ? MOD_ROOM_PATH : MOD_MODEL_PATH;
+	rb3d_set_mod_model(at, T.file.glb);
+	bool loaded = rb3d_view_load(T.v, at, T.err, sizeof T.err);
 	mod_model_free(&T.old);   /* the view holds nothing of the file read before now */
 	if (!loaded)
 		return;
 	T.ok = true;
 	rb3d_view_info(T.v, &T.info);
+	place_room();
 	if (T.fight >= 0)
 		apply_fight();
 	char fight_err[512];
@@ -902,6 +955,7 @@ static void draw_params(struct rb3d_draw *d)
 	d->fight_camera = fight_camera_now();
 	d->skeleton = T.d.skeleton && T.info.bones > 0;
 	d->walk = T.d.walk && T.info.walk_triangles > 0;
+	d->map_camera = T.d.map_camera && T.loaded == SEL_FILE && T.file.room;
 	d->back = T.under == UNDER_WHITE ? RB3D_BACK_WHITE : T.under == UNDER_BLACK ? RB3D_BACK_BLACK : RB3D_BACK_ALPHA;
 }
 
@@ -919,9 +973,10 @@ static bool draw(const struct rb3d_draw *d)
 	return false;
 }
 
-/* Dragging turns the orbit camera: it leaves the fight's own. */
+/* Dragging turns the orbit camera: it leaves the fight's own, and the map's. */
 static void leave_fight_camera(void)
 {
+	T.d.map_camera = false;
 	int c = fight_ctx();
 	if (c < 0 || !T.fight_cam[c])
 		return;
@@ -969,6 +1024,54 @@ static void mouse(float w, float h)
 		reset_camera();
 }
 
+/* The room's markers on cell x, z, as a text (", the start, spot 3"); "" for none. */
+static void marks_on(int x, int z, char *out, size_t n)
+{
+	static const char sides[4] = { 'N', 'S', 'E', 'W' };
+	static const int dx[4] = { 0, 0, -1, 1 }, dz[4] = { -1, 1, 0, 0 };
+	struct rq_glb_marks m;
+	size_t len = 0;
+	out[0] = 0;
+	if (!mod_model_room_marks(&T.file, &m))
+		return;
+	if (m.has_start && m.start.x == x && m.start.z == z)
+		len += snprintf(out + len, n - len, ", the start (facing %c)%s", m.facing, T.file.start_given ? ", the line's" : "");
+	for (int s = 0; s < 4 && len < n; s++) {
+		if (!m.has_exit[s])
+			continue;
+		if (m.exits[s].x == x && m.exits[s].z == z)
+			len += snprintf(out + len, n - len, ", the exit %c", sides[s]);
+		else if (m.exits[s].x + dx[s] == x && m.exits[s].z + dz[s] == z && len < n)
+			len += snprintf(out + len, n - len, ", where the party arrives by the exit %c", sides[s]);
+	}
+	for (int i = 0; i < m.nspots && len < n; i++)
+		if (m.spots[i].x == x && m.spots[i].z == z)
+			len += snprintf(out + len, n - len, ", spot %d (%s)", i + 1, m.spots[i].name);
+	for (int i = 0; i < m.nwide && len < n; i++)
+		if (m.wide[i].x == x && m.wide[i].z == z)
+			len += snprintf(out + len, n - len, ", wide spot %d (%s)", i + 1, m.wide[i].name);
+}
+
+/* The cell under the mouse, as rq.dungeon.grid and the room's markers count them. */
+static void cell_tip(V2 a, float w, float h)
+{
+	ImGuiIO *io = igGetIO_Nil();
+	int x, z;
+	if (!rb3d_view_pick_cell(T.v, (io->MousePos.x - a.x) / w, (io->MousePos.y - a.y) / h, &x, &z))
+		return;
+	int c = T.file.cells ? T.file.cells[x + ROOM_CELLS * z] : RQ_GLB_CELL_OFF;
+	char marks[600];
+	marks_on(x, z, marks, sizeof marks);
+	char floor[120];
+	if (c == RQ_GLB_CELL_OFF)
+		snprintf(floor, sizeof floor, "off the walk mesh");
+	else
+		snprintf(floor, sizeof floor, "floor at %.2f m%s", T.file.heights[x + ROOM_CELLS * z],
+		         c == RQ_GLB_CELL_REACHED ? "" : ", which the start does not reach");
+	igSetTooltip("Cell %d,%d: %s%s\nIn Blender, X %d to %d and Y %d to %d m", x, z, floor, marks, 4 * x, 4 * x + 4, 4 * z,
+	             4 * z + 4);
+}
+
 static void stage(void)
 {
 	V2 av = igGetContentRegionAvail();
@@ -1000,6 +1103,7 @@ static void stage(void)
 	igInvisibleButton("##view", v2(bw, bh), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight |
 	                  ImGuiButtonFlags_MouseButtonMiddle);
 	mouse(bw, bh);
+	bool tip = igIsItemHovered(0) && !igIsItemActive();
 	ImDrawList *dl = igGetWindowDrawList();
 	if (T.under == UNDER_SQUARES)
 		draw_checker(dl, a, b, S(10), 0xff595959, 0xff7a7a7a);
@@ -1012,6 +1116,8 @@ static void stage(void)
 			if (tex)
 				ImDrawList_AddImage(dl, texref(tex), a, b, v2(0, 0), v2(1, 1), 0xffffffff);
 		}
+		if (tip && T.loaded == SEL_FILE && T.file.room)
+			cell_tip(a, bw, bh);
 	}
 	ImDrawList_AddRect(dl, v2(a.x - 1, a.y - 1), v2(b.x + 1, b.y + 1), 0x50ffffff, 0, 1, 0);
 }
@@ -1161,6 +1267,27 @@ static void view_controls(void)
 		if (igIsItemHovered(0))
 			igSetTooltip("The room's floor where the party can walk (its mesh named collision, not drawn by the game)");
 	}
+	if (T.loaded == SEL_FILE && T.file.room) {
+		igCheckbox("Cells", &T.d.cells);
+		if (igIsItemHovered(0))
+			igSetTooltip("The room's floor, its cells whose middle is over the walk mesh: green where the start\n"
+			             "reaches them across the walk mesh's edges, orange where it does not. The mouse names a cell.");
+		igSameLine(0, S(12));
+		igCheckbox("Markers", &T.d.marks);
+		if (igIsItemHovered(0))
+			igSetTooltip("The file's markers on their cells: the start's arrow, the exits' letters (each with a dot on\n"
+			             "the cell the party arrives on), the spots' numbers, the wide spots' rings");
+		igSameLine(0, S(12));
+		if (igCheckbox("Rance", &T.figure))
+			place_figure();
+		if (igIsItemHovered(0))
+			igSetTooltip("Rance's figure on the start, as the game shows the party on a quest's map, for the size");
+		igSameLine(0, S(12));
+		igCheckbox("Map camera", &T.d.map_camera);
+		if (igIsItemHovered(0))
+			igSetTooltip("The game's camera on a quest's map, on the party at the start: 35 m away, 52 degrees down,\n"
+			             "facing north, 60 degrees across. Dragging goes back to the turning camera.");
+	}
 	if (m && m->kind == RB3D_CHARA && T.l.counts[RB3D_BG]) {
 		char prev[300];
 		if (T.fight >= 0)
@@ -1218,8 +1345,21 @@ static void view_controls(void)
 		if (igIsItemHovered(0))
 			igSetTooltip("The game's fight camera, its 40 degrees across the fight's view of 1024 by 378");
 	}
-	if (igSmallButton("Reset the camera"))
+	if (igSmallButton("Reset the camera")) {
+		T.d.map_camera = false;
 		reset_camera();
+	}
+	if (m && m->kind == RB3D_MAP) {
+		igSameLine(0, S(6));
+		if (igSmallButton("From above")) {
+			reset_camera();
+			T.d.map_camera = false;
+			T.d.yaw = 0;
+			T.d.pitch = -90;
+		}
+		if (igIsItemHovered(0))
+			igSetTooltip("Straight down, north at the top, as rq.dungeon.grid counts the cells (x east, z north)");
+	}
 	igSameLine(0, S(10));
 	igTextDisabled("Left drag: turn · right drag: move · wheel: closer · double-click: back");
 }
@@ -1241,7 +1381,11 @@ static void middle(void)
 		return;
 	}
 	bool file = T.sel == SEL_FILE;
-	if (T.ok)
+	if (T.ok && file && T.file.room)
+		dim("%d %s · %d %s · a walk mesh of %d %s", T.info.meshes, plural(T.info.meshes, "mesh", "meshes"), T.info.triangles,
+		    plural(T.info.triangles, "triangle", "triangles"), T.file.walk_triangles,
+		    plural(T.file.walk_triangles, "triangle", "triangles"));
+	else if (T.ok)
 		dim("%d %s · %d %s · %d %s · %d %s", T.info.meshes, plural(T.info.meshes, "mesh", "meshes"), T.info.triangles,
 		    plural(T.info.triangles, "triangle", "triangles"), T.info.bones, plural(T.info.bones, "bone", "bones"), m->nmots,
 		    file ? plural(m->nmots, "animation", "animations") : plural(m->nmots, "motion", "motions"));
@@ -1485,6 +1629,91 @@ static void try_lines(const struct rb3d_model *m, const struct rb3d_entry *e)
 		         "textures folder, and in its line.", same);
 }
 
+/* The game's stock rooms, as a mod's quest map asks for them (rq.QuestArea's tileset and room): the
+ * tilesets that have them, by the map numbers the game loads them by (its base plus the room). */
+static const struct { int tileset, base; const char *name; } stock_sets[] = {
+	{ 1, 1000, "CAVE" }, { 2, 2000, "FOREST" }, { 3, 3000, "BUILDING" }, { 4, 4000, "SNOW" }, { 5, 5000, "CASTLE" },
+	{ 6, 6000, "FIELD" }, { 7, 7000, "MOUNTAIN" }, { 9, 10000, "WATER_CAVE" }, { 10, 11000, "BURNING_FOREST" },
+	{ 13, 14000, "WATERSIDE" }, { 14, 15000, "MALGRID" }, { 20, 16000, "MALGRID_X" }, { 21, 17000, "MALGRID_X_DEEP" },
+};
+
+static bool stock_room(int tileset, int room)
+{
+	static const int rooms[] = { 1, 2, 101, 102, 201, 202, 203, 204, 301, 302 };
+	for (size_t i = 0; i < sizeof rooms / sizeof rooms[0]; i++)
+		if (rooms[i] == room)
+			return true;
+	return room >= 401 && room <= 409 && (tileset == 14 || tileset == 20 || tileset == 21);
+}
+
+/* The game's fixed maps a mod's quest map takes (rq.QuestArea's fixed), each with its exits. */
+static const struct { int no; const char *exits; } fixed_maps[] = {
+	{ 11, "NSEW" }, { 12, "NSEW" }, { 13, "S" }, { 14, "NS" }, { 15, "EW" }, { 16, "NSEW" }, { 17, "E" }, { 18, "NSEW" },
+	{ 19, "NSEW" }, { 20, "NS" }, { 21, "NS" }, { 22, "EW" }, { 23, "NSEW" }, { 24, "NS" }, { 25, "SEW" }, { 26, "NW" },
+	{ 27, "EW" }, { 28, "EW" }, { 29, "NW" }, { 30, "" }, { 31, "S" }, { 34, "NSEW" }, { 35, "N" }, { 36, "" },
+	{ 37, "" }, { 38, "SEW" }, { 39, "NSEW" }, { 40, "EW" }, { 41, "NSEW" }, { 42, "NSEW" }, { 43, "S" }, { 44, "N" },
+	{ 45, "W" }, { 46, "E" }, { 47, "NSEW" }, { 48, "NSEW" }, { 49, "NSEW" }, { 54, "NSEW" }, { 55, "" }, { 61, "NSEW" },
+	{ 62, "E" }, { 63, "N" }, { 64, "S" }, { 65, "NS" }, { 66, "NE" }, { 67, "EW" }, { 68, "SW" }, { 69, "" },
+	{ 70, "N" }, { 71, "" }, { 72, "NEW" }, { 73, "" }, { 74, "NS" }, { 75, "" }, { 76, "EW" }, { 77, "NSEW" },
+	{ 78, "NSEW" }, { 83, "NSEW" }, { 101, "NSEW" }, { 103, "NSEW" }, { 104, "NSEW" }, { 105, "NSEW" }, { 106, "NSEW" },
+	{ 121, "NSEW" }, { 122, "NSEW" }, { 123, "NSEW" }, { 124, "NSEW" }, { 125, "NSEW" }, { 141, "NSEW" }, { 142, "NSEW" },
+	{ 143, "NSEW" }, { 144, "NSEW" }, { 161, "NSEW" }, { 162, "NSEW" }, { 163, "NSEW" }, { 240, "NSEW" }, { 301, "NSEW" },
+	{ 302, "NSEW" }, { 307, "W" }, { 308, "" }, { 311, "NSE" }, { 313, "NSEW" }, { 315, "NSEW" }, { 317, "NSEW" },
+	{ 322, "NSEW" }, { 323, "NSEW" }, { 328, "E" },
+};
+
+/* The area of a mod's quest map on the game's room of map number no: a stock room's or a fixed map's
+ * fields; false for a map number a quest map does not take. */
+static bool game_area(int no, char *out, size_t n)
+{
+	char area[200], exits[40] = "";
+	for (size_t i = 0; i < sizeof fixed_maps / sizeof fixed_maps[0]; i++) {
+		if (fixed_maps[i].no != no)
+			continue;
+		if (fixed_maps[i].exits[0])
+			snprintf(exits, sizeof exits, LUA_AREA_EXITS, fixed_maps[i].exits);
+		snprintf(area, sizeof area, LUA_AREA_FIXED, no, exits);
+		snprintf(out, n, LUA_MAP_AREA, area);
+		return true;
+	}
+	for (size_t i = 0; i < sizeof stock_sets / sizeof stock_sets[0]; i++) {
+		int room = no - stock_sets[i].base;
+		if (room < 0 || room >= 1000 || !stock_room(stock_sets[i].tileset, room))
+			continue;
+		snprintf(area, sizeof area, LUA_AREA_STOCK, stock_sets[i].name, room);
+		snprintf(out, n, LUA_MAP_AREA, area);
+		return true;
+	}
+	return false;
+}
+
+/* The game room's lines: an area on it for each map number the game loads it by that a mod's quest
+ * map takes. */
+static void room_lines(const struct rb3d_model *m)
+{
+	igSeparatorText("From a mod");
+	int shown = 0;
+	char line[512];
+	for (int i = 0; i < m->nmap_nos; i++) {
+		if (!game_area(m->map_nos[i], line, sizeof line))
+			continue;
+		if (!shown++)
+			dim("An area of a mod's quest map (rq.quests.define's map) on this room:");
+		if (shown > 6)
+			continue;
+		char id[32];
+		snprintf(id, sizeof id, "room-%d", i);
+		ui_lua_line(id, line);
+	}
+	if (shown > 6)
+		dim("And %d more map %s of the game's on it.", shown - 6, plural(shown - 6, "number", "numbers"));
+	if (!shown && m->nmap_nos)
+		dim("A room of the game's own quests (map %d%s): a mod's quest map takes the game's stock rooms and fixed "
+		    "maps, not this one.", m->map_nos[0], m->nmap_nos > 1 ? " and others" : "");
+	else if (!shown)
+		dim("A room no map of the game's loads (none in MapInfo.acx).");
+}
+
 static void lua_lines(const struct rb3d_model *m)
 {
 	const struct rb3d_entry *e = shown_entry();
@@ -1508,9 +1737,7 @@ static void lua_lines(const struct rb3d_model *m)
 		snprintf(line, sizeof line, LUA_PLACE_LOOK, m->look);
 		ui_lua_line("look", line);
 	} else if (m->kind == RB3D_MAP) {
-		igSeparatorText("From a mod");
-		dim("A room of the game's maps. A mod's quest map (rq.quests.define) takes the game's rooms by their "
-		    "tileset, not by this folder.");
+		room_lines(m);
 	}
 	if (T.loaded == T.sel)
 		try_lines(m, e);
@@ -1885,11 +2112,11 @@ static void file_model(void)
 {
 	static char label[700], none[1] = "";
 	memset(&T.fm, 0, sizeof T.fm);
-	T.fm.kind = RB3D_CHARA;
+	T.fm.kind = T.file.room ? RB3D_MAP : RB3D_CHARA;
 	T.fm.folder = T.file.stem;
 	T.fm.raw_folder = T.file.stem;
-	T.fm.path = MOD_MODEL_PATH;
-	snprintf(label, sizeof label, "a model of a mod's own, from %s", T.file.name);
+	T.fm.path = T.file.room ? MOD_ROOM_PATH : MOD_MODEL_PATH;
+	snprintf(label, sizeof label, "a %s of a mod's own, from %s", T.file.room ? "room" : "model", T.file.name);
 	T.fm.label = label;
 	T.fm.en = none;
 	T.fm.entry = T.fm.bg_no = T.fm.object = -1;
@@ -1913,9 +2140,11 @@ static void file_moments(const struct mod_model *prev)
 	}
 }
 
-/* Reads the file at path in the place of the one open (the same file keeps what was picked for it) and
- * picks it, for load() to show. False with why when it does not read at all (the one open stays). */
-static bool open_file(const char *path, char *why, size_t n)
+/* Reads the file at path in the place of the one open (the same file keeps what was picked for it, and
+ * is read as it was, a room or a model), as a room when mode is 1, a model when 0, else by what it is,
+ * and picks it, for load() to show. False with why when it does not read at all (the one open
+ * stays). */
+static bool open_file_as(const char *path, int mode, char *why, size_t n)
 {
 	init();
 	if (!G.h.red || !G.f.red || !T.l.n) {
@@ -1924,9 +2153,10 @@ static bool open_file(const char *path, char *why, size_t n)
 	}
 	load_prefs();
 	struct mod_model m;
-	if (!mod_model_open(path, &m, why, n))
+	if (!mod_model_open_auto(path, mode, &m, why, n))
 		return false;
-	bool again = T.file.path && !strcmp(T.file.path, m.path);
+	T.room_mode = mode;
+	bool again = T.file.path && !strcmp(T.file.path, m.path) && T.file.room == m.room;
 	/* the view may still hold what it built from the file open: freed once it has loaded another */
 	mod_model_free(&T.old);
 	T.old = T.file;
@@ -1940,7 +2170,7 @@ static bool open_file(const char *path, char *why, size_t n)
 	bool shown = T.sel == SEL_FILE && T.loaded == SEL_FILE;
 	T.sel = SEL_FILE;
 	T.loaded = again && shown ? SEL_AGAIN : SEL_NEW;
-	if (!T.file_fight && !T.shot) {
+	if (!T.file_fight && !T.shot && !T.file.room) {
 		/* the first file opened stands in a fight beside its base, seen as a fight sees it */
 		T.file_fight = true;
 		int bg = rb3d_list_find(&T.l, RB3D_BG, DEFAULT_FIGHT);
@@ -1953,6 +2183,12 @@ static bool open_file(const char *path, char *why, size_t n)
 		}
 	}
 	return true;
+}
+
+static bool open_file(const char *path, char *why, size_t n)
+{
+	bool same = T.file.path && !strcmp(T.file.path, path);
+	return open_file_as(path, same ? T.room_mode : -1, why, n);
 }
 
 static void reread_file(bool changed)
@@ -2137,13 +2373,91 @@ static void base_row(void)
 		igSetTooltip("rq.monster.model's scale: 1 draws the file's metres as they are. Drag, or double-click to type.");
 }
 
+/* "Read it as a room": the file read again the other way. */
+static void room_toggle(void)
+{
+	const struct mod_model *f = &T.file;
+	bool room = f->room;
+	if (igCheckbox("Read it as a room", &room)) {
+		T.room_mode = room ? 1 : 0;
+		reread_file(false);
+	}
+	if (igIsItemHovered(0))
+		igSetTooltip("As rq.dungeon.room reads a room's file: its walk mesh, its markers, its cells. A file is read\n"
+		             "as a room by itself when it is in a folder named rooms or has a walk mesh (a mesh named walk\n"
+		             "or collision).");
+}
+
+/* A room's markers, as the view draws them. */
+static void room_marks_facts(const struct mod_model *f)
+{
+	struct rq_glb_marks m;
+	if (!mod_model_room_marks(f, &m))
+		return;
+	static const char sides[4] = { 'N', 'S', 'E', 'W' };
+	static const int dx[4] = { 0, 0, -1, 1 }, dz[4] = { -1, 1, 0, 0 };
+	if (f->start_given)
+		fact("Start", "none in the file: the line gives %d,%d facing S", m.start.x, m.start.z);
+	else
+		fact("Start", "%d,%d facing %c (%s)", m.start.x, m.start.z, m.facing, m.start.name);
+	int nexits = 0;
+	for (int s = 0; s < 4; s++) {
+		if (!m.has_exit[s])
+			continue;
+		const char *key = nexits++ ? "" : "Exits";
+		fact(key, "%c on %d,%d (%s), the party arriving on %d,%d", sides[s], m.exits[s].x, m.exits[s].z, m.exits[s].name,
+		     m.exits[s].x + dx[s], m.exits[s].z + dz[s]);
+	}
+	if (!nexits)
+		fact("Exits", "none");
+	fact("Spots", "%d of the game's 25", m.nspots);
+	for (int i = 0; i < m.nspots; i++)
+		dim("%d on %d,%d (%s)", i + 1, m.spots[i].x, m.spots[i].z, m.spots[i].name);
+	fact("Wide spots", "%d of the game's 5", m.nwide);
+	for (int i = 0; i < m.nwide; i++)
+		dim("%d on %d,%d (%s)", i + 1, m.wide[i].x, m.wide[i].z, m.wide[i].name);
+}
+
+static void right_room(void)
+{
+	const struct mod_model *f = &T.file;
+	igSeparatorText("The room");
+	fact("Meshes", "%d, with %d %s and %d %s", f->meshes, f->triangles, plural(f->triangles, "triangle", "triangles"),
+	     f->materials, plural(f->materials, "material", "materials"));
+	fact("Pictures", "%d", f->pictures);
+	fact("Its box", "%.2f across, %.2f up, %.2f deep (metres)", f->size[0], f->size[1], f->size[2]);
+	fact("Walk mesh", "%d %s on %d %s (not drawn by the game)", f->walk_triangles,
+	     plural(f->walk_triangles, "triangle", "triangles"), f->walk_points, plural(f->walk_points, "point", "points"));
+	if (f->walk_joined || f->walk_dropped)
+		dim("%d %s welded into others (closer than 1 mm), %d %s of no area left out", f->walk_joined,
+		    plural(f->walk_joined, "point", "points"), f->walk_dropped, plural(f->walk_dropped, "triangle", "triangles"));
+	fact("Floor", "%d %s of the 2,500, %d reached from the %s", f->floor, plural(f->floor, "cell", "cells"), f->reached,
+	     f->start_given ? "line's start" : "start");
+	igSeparatorText("Its markers");
+	room_marks_facts(f);
+	if (G.rq) {
+		igSeparatorText("From a mod");
+		dim("The file in the mod's rooms folder, as a room of the mod's own:");
+		char line[2400];
+		mod_model_room_line(f, line, sizeof line);
+		ui_lua_line("file-room", line);
+		if (f->start_given)
+			dim(f->given_errors ? "The file has no start: the line gives one, and RQ MOD still refuses the room with it."
+			                    : "The file has no start: the line gives one, on the floor cell nearest the middle.");
+		dim("An area of a mod's quest map (rq.quests.define's map) on the room:");
+		mod_model_area_line(f, line, sizeof line);
+		ui_lua_line("file-area", line);
+	}
+}
+
 static void right_file(void)
 {
 	const struct mod_model *f = &T.file;
 	igSeparatorText(f->name);
-	fact("Kind", "A model of a mod's own (glTF)");
+	fact("Kind", f->room ? "A room of a mod's own (glTF)" : "A model of a mod's own (glTF)");
 	fact("File", "%s", f->path);
 	fact("Size", "%.1f KB", f->bytes / 1024.0);
+	room_toggle();
 	if (f->nproblems) {
 		igSeparatorText(f->nerrors ? "Why RQ MOD refuses it" : "Left out, as RQ MOD loads it");
 		for (int i = 0; i < f->nproblems; i++) {
@@ -2158,6 +2472,11 @@ static void right_file(void)
 		file_buttons();
 		return;
 	}
+	if (f->room) {
+		right_room();
+		file_buttons();
+		return;
+	}
 	igSeparatorText("The model");
 	fact("Meshes", "%d, with %d %s and %d %s", f->meshes, f->triangles, plural(f->triangles, "triangle", "triangles"),
 	     f->materials, plural(f->materials, "material", "materials"));
@@ -2168,7 +2487,7 @@ static void right_file(void)
 	fact("Pictures", "%d", f->pictures);
 	fact("Its box", "%.2f across, %.2f up, %.2f deep (metres)", f->size[0], f->size[1], f->size[2]);
 	if (f->walk_mesh)
-		fact("Walk mesh", "a room's floor (not drawn)");
+		fact("Walk mesh", "a room's floor (not drawn): read it as a room for its cells and markers");
 	fact("Animations", "%d", f->nanims);
 	for (int i = 0; i < f->nanims; i++)
 		dim("%s · %d %s, %.2f s", f->anim_names[i], f->anim_frames[i], plural(f->anim_frames[i], "frame", "frames"),
@@ -2316,7 +2635,13 @@ static void file_row(void)
 	char sub[200];
 	int notes = T.file.nproblems - T.file.nerrors;
 	if (T.file.nerrors)
-		snprintf(sub, sizeof sub, "RQ MOD refuses it: %d %s", T.file.nerrors, plural(T.file.nerrors, "error", "errors"));
+		snprintf(sub, sizeof sub, "RQ MOD refuses it%s: %d %s", T.file.room ? " as a room" : "", T.file.nerrors,
+		         plural(T.file.nerrors, "error", "errors"));
+	else if (T.file.room && notes)
+		snprintf(sub, sizeof sub, "A mod's room · %d floor %s · %d %s", T.file.floor, plural(T.file.floor, "cell", "cells"),
+		         notes, plural(notes, "note", "notes"));
+	else if (T.file.room)
+		snprintf(sub, sizeof sub, "A mod's room · %d floor %s", T.file.floor, plural(T.file.floor, "cell", "cells"));
 	else if (notes)
 		snprintf(sub, sizeof sub, "A mod's model · %d %s · %d %s", T.file.nanims, plural(T.file.nanims, "animation", "animations"),
 		         notes, plural(notes, "note", "notes"));
@@ -2517,6 +2842,12 @@ bool tab3d_shot(const struct shot3d *s, char *err, size_t n)
 	T.fight_cam[0] = s->fight_camera;
 	T.d.walk = s->walk;
 	T.d.skeleton = s->bones;
+	if ((s->room || s->map_camera) && !(file && T.file.room)) {
+		snprintf(err, n, "--room and --map-camera take a room's file (--model FILE)");
+		return false;
+	}
+	T.shot_top = s->room && !s->map_camera;
+	T.d.map_camera = s->map_camera;
 	/* The motion is checked here, with the list, before the window opens (in the entry a model's
 	 * number picked; a model file's moment or animation). */
 	if (file) {
@@ -2576,13 +2907,17 @@ bool tab3d_open_file(const char *path)
 	return true;
 }
 
-bool tab3d_file_shot(const char *path, int base, float scale, char *err, size_t n)
+bool tab3d_file_shot(const char *path, int base, float scale, bool room, char *err, size_t n)
 {
 	init();
 	T.shot = true;
 	T.prefs = true;   /* the settings file's choices do not change a shot */
-	if (!open_file(path, err, n))
+	if (!open_file_as(path, room ? 1 : -1, err, n))
 		return false;
+	if (T.file.room && (base || scale > 0)) {
+		snprintf(err, n, "--base and --model-scale are a monster's model's: %s is read as a room", T.file.name);
+		return false;
+	}
 	if (!T.file.glb) {
 		const char *first = "";
 		for (int i = 0; i < T.file.nproblems && !first[0]; i++)

@@ -133,6 +133,20 @@ three sets them, so the two sizes compare, and the model's size, then RQ MOD's l
 monster of a mod's own. The file is read again when it changes on disk, so a model exported again
 from Blender shows at once, on the same animation.
 
+A room of a mod's own (RQ MOD's `rq.dungeon.room`) opens the same way: a file in a folder named
+`rooms`, or with a walk mesh (a mesh named `walk` or `collision`), is read as a room's file, and
+**Read it as a room** reads a file the other way. The room is drawn with its floor cells, the 50 by
+50 cells of 4 m whose middle is over the walk mesh (**Cells**: green where the start reaches them,
+orange where it does not), its markers on their cells (**Markers**: the start's arrow, the exits'
+letters with a dot where the party arrives, the spots' numbers, the wide spots' rings) and Rance's
+figure on the start for the size (**Rance**). **From above** looks straight down, north at the top;
+**Map camera** looks as the game's camera on a quest's map does, on the party at the start. The
+mouse names the cell under it. On the right: what RQ MOD says of the room, its walk mesh, its floor
+cells and each marker's cell, then the `rq.dungeon.room` line and an area of a quest's map on the
+room. A game room gives the line of an area on it, when a mod's quest map takes it: a stock room's
+`tileset` and `room`, or a fixed map's `fixed`. RQ MOD's guide
+[A room of your own](https://rq-modding.github.io/rq-modding-docs/guide/new-quests#a-room-of-your-own) makes one.
+
 The tab needs OpenGL 3.1; on a PC with less it says so, and the other tabs work. It shows when the
 game has Rance Quest's 3D files.
 
@@ -141,11 +155,11 @@ game has Rance Quest's 3D files.
 ```
 rance-browser [--game DIR] [--scale F] [FILE.aff|FILE.swf|FILE.glb|FILE.gltf]
 rance-browser --check [--game DIR] [--out FILE]
-rance-browser --check-model FILE [--game DIR] [--animations-for MODEL] [--out FILE.json]
+rance-browser --check-model FILE [--game DIR] [--animations-for MODEL | --room] [--out FILE.json]
 rance-browser --shot TAB FILE.png [--game DIR] [--select N|NAME] [--grid] [--frame N] [--file PATH]
               [--motion NAME] [--fight BG] [--fight-camera] [--walk] [--bones] [--size WxH] [--scale F]
               [--texture NAME=FILE.png[,...]]... [--colors NAME=H[,S[,L]]]... [--view-only]
-              [--model FILE [--base N|none] [--model-scale F]]
+              [--model FILE [--base N|none] [--model-scale F] [--room] [--map-camera]]
 rance-browser --export OUT.glb --select NAME [--game DIR] [--texture NAME=FILE.png[,...]]...
               [--colors NAME=H[,S[,L]]]...
 rance-browser --export DIR (--select NAME | --kind KIND | --all) [--game DIR]
@@ -171,7 +185,11 @@ rance-browser --recolor FILE.png OUT.rgba HUE[,SATURATION[,LIGHTNESS]]
   or a monster's model number: `gokiburi`, `100122`; it takes the game) the file is read as an
   animations file for that model, as RQ MOD reads one for `rq.monster.model`'s `animations`: the game
   model's bones it moves, each animation, what each moment of a fight plays, and the game model
-  drawn through every frame of each animation with the file's moves.
+  drawn through every frame of each animation with the file's moves. With `--room` the file is read
+  as a room's file, as RQ MOD reads one for `rq.dungeon.room`: its walk mesh, its floor cells and
+  those the start reaches, each marker's cell, and the Lua line (with a start when the file has
+  none); with the game found, the room is drawn from above with its cells and markers, then by the
+  map's camera with Rance on the start. The exit code is 3 when RQ MOD would refuse the room.
 - `--shot` draws one tab without a window and saves it: `cgs`, `flash`, `music`, `sounds`, `voices`,
   `3d`, `textures`, `pictures`, `dungeons` or `names`. In the Flash tab, `--select` also takes a file's name,
   `--frame` the frame to draw (from 1) and `--file` a file from disk. In the 3D tab, `--select` takes
@@ -188,7 +206,10 @@ rance-browser --recolor FILE.png OUT.rgba HUE[,SATURATION[,LIGHTNESS]]
   mod's own instead of `--select`: `--motion` then takes one of its animations or a moment (`idle`,
   `attack`, `big_attack`, `damage`, or `none`), `--base` the model number of the game monster it is
   based on, beside it in a fight (by default `100122`, the Cockroach; `none` for the model alone),
-  and `--model-scale` its size, as RQ MOD's line gives it.
+  and `--model-scale` its size, as RQ MOD's line gives it. A room's file (one in a folder named
+  `rooms` or with a walk mesh, or any with `--room`) is drawn with its cells, markers and Rance on
+  its start: `--room` from above, north at the top, `--map-camera` by the game's camera on a quest's
+  map.
 - `--export` saves a model as a `.glb` file, or a folder of them: `--kind` takes `chara`, `map`, `bg`
   or `etc` (or a list, `chara,map`) and `--all` takes every model, each written as
   `DIR\<Kind>\<folder>.glb`, with `DIR\export.json`: what each file holds and points of each model as
@@ -214,7 +235,7 @@ rance-browser --recolor FILE.png OUT.rgba HUE[,SATURATION[,LIGHTNESS]]
 - `--scale` sets the size of the text and the layout (1 to 4; by default the screen's scale).
 - The exit code is 0 when it worked, 1 when it did not (a PNG RQ MOD would refuse, with RQ MOD's text
   on stderr, as for colours out of range), 2 for a command line that does not make sense and 3 for a
-  model file `--check-model` finds RQ MOD would refuse.
+  model or room file `--check-model` finds RQ MOD would refuse.
 
 ## How a game is found
 

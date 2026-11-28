@@ -84,5 +84,24 @@
 #define LUA_FIGURE_MOTIONS  ", motions = { %s }"
 /* rq.FigureMotions: the moment and the file's animation it plays */
 #define LUA_FIGURE_MOTION   "%s = \"%s\""
+/* rq.dungeon.room(def): a room of a mod's own from its glTF file in the mod's folder, for its quests'
+ * maps (the keys after file: LUA_ROOM_START) */
+#define LUA_DUNGEON_ROOM    "rq.dungeon.room({ id = \"mymod:%s\", file = \"rooms/%s\"%s })"
+/* rq.RoomDef: the cell the party starts on, where the file has no empty named start (start:
+ * rq.RoomStart) */
+#define LUA_ROOM_START      ", start = { x = %d, z = %d, facing = \"%c\" }"
+/* rq.QuestMap: a quest's map's areas, its first one an area of a line below (rq.QuestArea's keys:
+ * LUA_AREA_ROOM, LUA_AREA_STOCK, LUA_AREA_FIXED) */
+#define LUA_MAP_AREA        "areas = { [1] = { %s } }"
+/* rq.QuestArea: an area on a room of the mod's own (rq.dungeon.room's id), with the exits its room
+ * has (LUA_AREA_EXITS) */
+#define LUA_AREA_ROOM       "room = \"mymod:%s\"%s"
+/* rq.QuestArea: the area's exits, letters among N, S, E and W */
+#define LUA_AREA_EXITS      ", exits = \"%s\""
+/* rq.QuestArea: an area on one of the game's stock rooms: its tileset (a name of rq.ids.map_kind) and
+ * its number */
+#define LUA_AREA_STOCK      "tileset = rq.ids.map_kind.%s, room = %d"
+/* rq.QuestArea: an area on one of the game's fixed maps, with the exits it has (LUA_AREA_EXITS) */
+#define LUA_AREA_FIXED      "fixed = %d%s"
 
 #endif

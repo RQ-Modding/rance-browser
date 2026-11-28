@@ -613,6 +613,11 @@ struct rb3d_view {
 	vec3 motion_box[2];       /* the box the model fills through its motion's frames, in its space */
 	bool has_motion_box;
 	struct rb3d_tries *tries; /* PNGs tried on the model's textures (rb3d_view_set_tries), or NULL */
+	/* a room of a mod's own (rb3d_view_set_room) */
+	uint8_t *room_cells;      /* RQ_GLB_ROOM_CELLS squared, or NULL */
+	float *room_height;
+	struct rq_glb_marks room_marks;   /* its spots and wide spots the view's own copies */
+	int figure;               /* a game model standing on the room (rb3d_view_figure), or -1 */
 };
 
 static struct RE_instance *instance_at(const struct rb3d_view *v, int i)
@@ -677,7 +682,7 @@ struct rb3d_view *rb3d_view_new(const char *red_path_in, int w, int h, char *err
 	}
 	struct rb3d_view *v = xcalloc(1, sizeof *v);
 	v->sprite = sp;
-	v->inst = v->bg = v->beside = -1;
+	v->inst = v->bg = v->beside = v->figure = -1;
 	v->play_state = RE_MOTION_STATE_LOOP;
 	sprite_taken[sp] = true;
 	memset(&sprites[sp], 0, sizeof sprites[sp]);
@@ -698,8 +703,20 @@ struct rb3d_view *rb3d_view_new(const char *red_path_in, int w, int h, char *err
 	return v;
 }
 
+static void forget_room(struct rb3d_view *v)
+{
+	free(v->room_cells);
+	free(v->room_height);
+	free(v->room_marks.spots);
+	free(v->room_marks.wide);
+	v->room_cells = NULL;
+	v->room_height = NULL;
+	memset(&v->room_marks, 0, sizeof v->room_marks);
+}
+
 static void forget_overlays(struct rb3d_view *v)
 {
+	forget_room(v);
 	free(v->walk);
 	free(v->heads);
 	free(v->bone_boxes);
@@ -788,6 +805,13 @@ static void drop_beside(struct rb3d_view *v)
 	if (v->beside >= 0)
 		RE_release_instance(v->plugin, v->beside);
 	v->beside = -1;
+}
+
+static void drop_figure(struct rb3d_view *v)
+{
+	if (v->figure >= 0)
+		RE_release_instance(v->plugin, v->figure);
+	v->figure = -1;
 }
 
 static void drop_model(struct rb3d_view *v)
@@ -1021,7 +1045,9 @@ static void load_fn(void *arg)
 
 bool rb3d_view_load(struct rb3d_view *v, const char *path, char *err, size_t n)
 {
-	/* the load frees every model the plugin keeps but the background's: the monster beside goes too */
+	/* the load frees every model the plugin keeps but the background's: the monster beside and a
+	 * figure on a room go too */
+	drop_figure(v);
 	drop_beside(v);
 	drop_background(v);
 	drop_model(v);
@@ -1223,6 +1249,218 @@ bool rb3d_view_has_beside(const struct rb3d_view *v)
 	return instance_at(v, v->beside) != NULL;
 }
 
+void rb3d_view_set_room(struct rb3d_view *v, const uint8_t *cells, const float *height,
+                        const struct rq_glb_marks *marks)
+{
+	const int NC = RQ_GLB_ROOM_CELLS * RQ_GLB_ROOM_CELLS;
+	forget_room(v);
+	if (!cells)
+		return;
+	v->room_cells = xmalloc(NC);
+	memcpy(v->room_cells, cells, NC);
+	v->room_height = xcalloc(NC, sizeof *v->room_height);
+	if (height)
+		memcpy(v->room_height, height, NC * sizeof *v->room_height);
+	if (!marks)
+		return;
+	v->room_marks = *marks;
+	v->room_marks.spots = v->room_marks.wide = NULL;
+	if (marks->nspots > 0) {
+		v->room_marks.spots = xmalloc(marks->nspots * sizeof *marks->spots);
+		memcpy(v->room_marks.spots, marks->spots, marks->nspots * sizeof *marks->spots);
+	}
+	if (marks->nwide > 0) {
+		v->room_marks.wide = xmalloc(marks->nwide * sizeof *marks->wide);
+		memcpy(v->room_marks.wide, marks->wide, marks->nwide * sizeof *marks->wide);
+	}
+}
+
+/* The floor's height under cell x, z of the room (0 off it or off the room). */
+static float room_floor_at(const struct rb3d_view *v, int x, int z)
+{
+	const int N = RQ_GLB_ROOM_CELLS;
+	if (!v->room_cells || x < 0 || x >= N || z < 0 || z >= N || v->room_cells[x + z * N] == RQ_GLB_CELL_OFF)
+		return 0;
+	return v->room_height[x + z * N];
+}
+
+bool rb3d_view_room_start(const struct rb3d_view *v, float out[3])
+{
+	const int N = RQ_GLB_ROOM_CELLS;
+	const struct rq_glb_mark *s = &v->room_marks.start;
+	if (!v->room_cells || !v->room_marks.has_start || s->x < 0 || s->x >= N || s->z < 0 || s->z >= N ||
+	    v->room_cells[s->x + s->z * N] == RQ_GLB_CELL_OFF)
+		return false;
+	vec3 at = { 4.f * s->x + 2.f, room_floor_at(v, s->x, s->z), -(4.f * s->z + 2.f) };
+	struct RE_instance *inst = view_inst(v);
+	if (inst && inst->model) {
+		if (inst->local_transform_needs_update)
+			RE_instance_update_local_transform(inst);
+		glm_mat4_mulv3(inst->local_transform, at, 1.0f, at);
+	}
+	glm_vec3_copy(at, out);
+	return true;
+}
+
+bool rb3d_view_cell_at(const struct rb3d_view *v, int x, int z, float *u, float *t)
+{
+	struct RE_instance *inst = view_inst(v);
+	if (!v->room_cells || !inst || !inst->model)
+		return false;
+	mat4 view, proj, mvp;
+	RE_calc_view_matrix(&v->plugin->camera, NULL, view);
+	glm_mat4_copy(v->plugin->proj_transform, proj);
+	proj[1][1] *= -1;
+	glm_mat4_mul(proj, view, mvp);
+	if (inst->local_transform_needs_update)
+		RE_instance_update_local_transform(inst);
+	vec3 p = { 4.f * x + 2.f, room_floor_at(v, x, z), -(4.f * z + 2.f) };
+	glm_mat4_mulv3(inst->local_transform, p, 1.0f, p);
+	vec4 c = { p[0], p[1], p[2], 1 };
+	glm_mat4_mulv(mvp, c, c);
+	if (c[3] <= 1e-9f)
+		return false;
+	*u = (c[0] / c[3] + 1) / 2;
+	*t = (c[1] / c[3] + 1) / 2;
+	return true;
+}
+
+bool rb3d_view_pick_cell(const struct rb3d_view *v, float u, float t, int *x, int *z)
+{
+	const int N = RQ_GLB_ROOM_CELLS;
+	struct RE_instance *inst = view_inst(v);
+	if (!v->room_cells || !inst || !inst->model)
+		return false;
+	/* the ray through the point, as the last frame drew it (its rows from the top: overlays()), in the
+	 * room's own space */
+	mat4 view, proj, mvp, inv, local_inv;
+	RE_calc_view_matrix(&v->plugin->camera, NULL, view);
+	glm_mat4_copy(v->plugin->proj_transform, proj);
+	proj[1][1] *= -1;
+	glm_mat4_mul(proj, view, mvp);
+	glm_mat4_inv(mvp, inv);
+	if (inst->local_transform_needs_update)
+		RE_instance_update_local_transform(inst);
+	glm_mat4_inv(inst->local_transform, local_inv);
+	vec4 ends[2] = { { 2 * u - 1, 2 * t - 1, -1, 1 }, { 2 * u - 1, 2 * t - 1, 1, 1 } };
+	vec3 p[2];
+	for (int k = 0; k < 2; k++) {
+		vec4 w;
+		glm_mat4_mulv(inv, ends[k], w);
+		if (fabsf(w[3]) < 1e-12f)
+			return false;
+		vec3 world = { w[0] / w[3], w[1] / w[3], w[2] / w[3] };
+		glm_mat4_mulv3(local_inv, world, 1.0f, p[k]);
+	}
+	float dy = p[1][1] - p[0][1];
+	if (fabsf(dy) < 1e-9f)
+		return false;
+	/* each floor cell's square at its height: the first along the ray */
+	float best = 2;
+	int bx = -1, bz = -1;
+	for (int i = 0; i < N * N; i++) {
+		if (v->room_cells[i] == RQ_GLB_CELL_OFF)
+			continue;
+		float s = (v->room_height[i] - p[0][1]) / dy;
+		if (s < 0 || s >= best)
+			continue;
+		float hx = p[0][0] + s * (p[1][0] - p[0][0]), hz = p[0][2] + s * (p[1][2] - p[0][2]);
+		int cx = i % N, cz = i / N;
+		if (hx >= 4.f * cx && hx < 4.f * cx + 4 && -hz >= 4.f * cz && -hz < 4.f * cz + 4) {
+			best = s;
+			bx = cx;
+			bz = cz;
+		}
+	}
+	if (bx < 0) {
+		float s = -p[0][1] / dy;
+		if (s < 0)
+			return false;
+		float hx = p[0][0] + s * (p[1][0] - p[0][0]), hz = p[0][2] + s * (p[1][2] - p[0][2]);
+		bx = (int)floorf(hx / 4);
+		bz = (int)floorf(-hz / 4);
+		if (bx < 0 || bx >= N || bz < 0 || bz >= N)
+			return false;
+	}
+	*x = bx;
+	*z = bz;
+	return true;
+}
+
+struct figure_args {
+	struct rb3d_view *v;
+	const char *path;
+	float scale;
+	vec3 pos;
+	char facing;
+	const char *motion;
+	const struct rb3d_play *play;
+	bool ok;
+};
+
+/* As the game stands its figure on a map: a model facing south at angle 0 (the game's models face
+ * the camera of a fight, south of them), turned to its facing, receiving and casting no shadow. */
+static void figure_fn(void *arg)
+{
+	struct figure_args *a = arg;
+	struct rb3d_view *v = a->v;
+	struct RE_plugin *p = v->plugin;
+	drop_figure(v);
+	if (!a->path) {
+		a->ok = true;
+		return;
+	}
+	int no = RE_create_instance(p);
+	struct RE_instance *inst = p->instances[no];
+	v->figure = no;
+	RE_instance_set_type(inst, RE_ITYPE_SKINNED);
+	if (!RE_instance_load(inst, a->path) || !inst->model)
+		return;
+	if (inst->model->nr_bones == 0) {
+		RE_release_instance(p, no);
+		no = RE_create_instance(p);
+		inst = p->instances[no];
+		v->figure = no;
+		RE_instance_set_type(inst, RE_ITYPE_STATIC);
+		if (!RE_instance_load(inst, a->path) || !inst->model)
+			return;
+	}
+	inst->draw = true;
+	inst->draw_shadow = false;
+	inst->make_shadow = false;
+	glm_vec3_copy(a->pos, inst->pos);
+	inst->yaw = a->facing == 'N' ? 180.f : a->facing == 'E' ? 90.f : a->facing == 'W' ? -90.f : 0.f;
+	glm_vec3_broadcast(a->scale, inst->scale);
+	inst->local_transform_needs_update = true;
+	rest_bones(inst);
+	if (a->motion && a->motion[0] && a->play && inst->type == RE_ITYPE_SKINNED) {
+		if (!RE_instance_load_motion(inst, a->motion) || !inst->motion)
+			return;
+		RE_motion_set_frame_range(inst->motion, (float)a->play->begin, (float)a->play->end);
+		RE_motion_set_loop_frame_range(inst->motion, (float)a->play->loop_begin, (float)a->play->loop_end);
+		RE_motion_set_state(inst->motion, a->play->loop ? RE_MOTION_STATE_LOOP : RE_MOTION_STATE_NOLOOP);
+		RE_motion_set_frame(inst->motion, (float)a->play->start);
+	}
+	a->ok = true;
+}
+
+bool rb3d_view_figure(struct rb3d_view *v, const char *path, float scale, const float pos[3], char facing,
+                      const char *motion, const struct rb3d_play *play, char *err, size_t n)
+{
+	struct figure_args a = { v, path, scale > 0 ? scale : 1, { 0, 0, 0 }, facing, motion, play, false };
+	if (pos)
+		glm_vec3_copy((float *)pos, a.pos);
+	if (err && n)
+		err[0] = 0;
+	if (!rb3d_guard(figure_fn, &a, err, n) || !a.ok) {
+		drop_figure(v);
+		if (err && n && !err[0])
+			snprintf(err, n, "%s: no model there, or it or its motion does not read", path);
+		return false;
+	}
+	return true;
+}
+
 struct motion_args {
 	struct rb3d_view *v;
 	const char *name;
@@ -1412,6 +1650,21 @@ static void place_camera(struct rb3d_view *v, const struct rb3d_draw *d, int w, 
 		RE_set_projection(p, (float)w, (float)h, 0.5f, 50.f, 40.f);
 		return;
 	}
+	float at[3];
+	if (d->map_camera && rb3d_view_room_start(v, at)) {
+		/* The camera of a quest's map as the game sets it (CMapMode, read from its calls in RQ MOD's
+		 * engine): on the party, 35 m from it (the distance it locks to on an area's first visit),
+		 * 52 degrees down, facing north; its projection 60 degrees across, from 5 to 200 m. */
+		const float dist = 35.f, down = 52.f;
+		p->camera.pos[0] = at[0];
+		p->camera.pos[1] = at[1] + dist * sinf(glm_rad(down));
+		p->camera.pos[2] = at[2] + dist * cosf(glm_rad(down));
+		p->camera.pitch = -down;
+		p->camera.yaw = 0;
+		p->camera.roll = 0;
+		RE_set_projection(p, (float)w, (float)h, 5.f, 200.f, 60.f);
+		return;
+	}
 	struct RE_instance *inst = view_inst(v), *bg = instance_at(v, v->bg);
 	vec3 box[2] = { { -1, 0, -1 }, { 1, 2, 1 } };
 	bool by_walk = false;
@@ -1521,7 +1774,214 @@ static void place_point(mat4 m, const float *in, float *out)
 	memcpy(out, p, sizeof p);
 }
 
-/* The skeleton and the walk mesh as lines over the picture tex, in the frame's camera. */
+/* What the overlays draw: points (3 floats each, in the world) in parts, each lines or triangles of
+ * one colour, drawn in their order. */
+#define OV_PARTS 16
+struct ov {
+	float *pts;
+	int n, cap;
+	struct { GLenum mode; int first; float c[4]; } part[OV_PARTS];
+	int nparts;
+};
+
+static void ov_point(struct ov *o, float x, float y, float z)
+{
+	if (o->n == o->cap) {
+		o->cap = o->cap ? o->cap * 2 : 4096;
+		o->pts = xrealloc(o->pts, (size_t)o->cap * 3 * sizeof(float));
+	}
+	float *p = &o->pts[(size_t)o->n * 3];
+	p[0] = x;
+	p[1] = y;
+	p[2] = z;
+	o->n++;
+}
+
+/* What is added from here to the next part is drawn as mode (GL_LINES, GL_TRIANGLES) in r, g, b, a. */
+static void ov_part(struct ov *o, GLenum mode, float r, float g, float b, float a)
+{
+	if (o->nparts == OV_PARTS)
+		return;
+	o->part[o->nparts].mode = mode;
+	o->part[o->nparts].first = o->n;
+	o->part[o->nparts].c[0] = r;
+	o->part[o->nparts].c[1] = g;
+	o->part[o->nparts].c[2] = b;
+	o->part[o->nparts].c[3] = a;
+	o->nparts++;
+}
+
+/* A flat quad on the floor, x0..x1 and z0..z1 at height y (two triangles). */
+static void ov_quad(struct ov *o, float x0, float z0, float x1, float z1, float y)
+{
+	ov_point(o, x0, y, z0);
+	ov_point(o, x1, y, z0);
+	ov_point(o, x1, y, z1);
+	ov_point(o, x0, y, z0);
+	ov_point(o, x1, y, z1);
+	ov_point(o, x0, y, z1);
+}
+
+/* A stroke from (x0, z0) to (x1, z1) on the floor at height y, w wide (two triangles), its ends
+ * reaching w / 2 past its points so that strokes meet. */
+static void ov_stroke(struct ov *o, float x0, float z0, float x1, float z1, float y, float w)
+{
+	float dx = x1 - x0, dz = z1 - z0, len = sqrtf(dx * dx + dz * dz);
+	if (len < 1e-6f)
+		return;
+	dx /= len;
+	dz /= len;
+	float h = w / 2, px = -dz * h, pz = dx * h;
+	float ax = x0 - dx * h, az = z0 - dz * h, bx = x1 + dx * h, bz = z1 + dz * h;
+	ov_point(o, ax + px, y, az + pz);
+	ov_point(o, bx + px, y, bz + pz);
+	ov_point(o, bx - px, y, bz - pz);
+	ov_point(o, ax + px, y, az + pz);
+	ov_point(o, bx - px, y, bz - pz);
+	ov_point(o, ax - px, y, az - pz);
+}
+
+/* The strokes of the letters the markers use, in a box of 1 by 1, y up (north): each a list of
+ * segments x0 y0 x1 y1, then its width. Digits as seven segments. */
+static const struct glyph {
+	char c;
+	float w;
+	int n;
+	float seg[5][4];
+} glyphs[] = {
+	{ '0', 0.6f, 4, { { 0, 0, 1, 0 }, { 1, 0, 1, 1 }, { 1, 1, 0, 1 }, { 0, 1, 0, 0 } } },
+	{ '1', 0.6f, 1, { { 1, 0, 1, 1 } } },
+	{ '2', 0.6f, 5, { { 0, 1, 1, 1 }, { 1, 1, 1, 0.5f }, { 1, 0.5f, 0, 0.5f }, { 0, 0.5f, 0, 0 }, { 0, 0, 1, 0 } } },
+	{ '3', 0.6f, 4, { { 0, 1, 1, 1 }, { 1, 1, 1, 0 }, { 1, 0, 0, 0 }, { 0.15f, 0.5f, 1, 0.5f } } },
+	{ '4', 0.6f, 3, { { 0, 1, 0, 0.5f }, { 0, 0.5f, 1, 0.5f }, { 1, 1, 1, 0 } } },
+	{ '5', 0.6f, 5, { { 1, 1, 0, 1 }, { 0, 1, 0, 0.5f }, { 0, 0.5f, 1, 0.5f }, { 1, 0.5f, 1, 0 }, { 1, 0, 0, 0 } } },
+	{ '6', 0.6f, 5, { { 1, 1, 0, 1 }, { 0, 1, 0, 0 }, { 0, 0, 1, 0 }, { 1, 0, 1, 0.5f }, { 1, 0.5f, 0, 0.5f } } },
+	{ '7', 0.6f, 2, { { 0, 1, 1, 1 }, { 1, 1, 1, 0 } } },
+	{ '8', 0.6f, 5, { { 0, 0, 1, 0 }, { 1, 0, 1, 1 }, { 1, 1, 0, 1 }, { 0, 1, 0, 0 }, { 0, 0.5f, 1, 0.5f } } },
+	{ '9', 0.6f, 5, { { 0, 0, 1, 0 }, { 1, 0, 1, 1 }, { 1, 1, 0, 1 }, { 0, 1, 0, 0.5f }, { 0, 0.5f, 1, 0.5f } } },
+	{ 'N', 0.75f, 3, { { 0, 0, 0, 1 }, { 0, 1, 1, 0 }, { 1, 0, 1, 1 } } },
+	{ 'S', 0.65f, 5, { { 1, 1, 0, 1 }, { 0, 1, 0, 0.5f }, { 0, 0.5f, 1, 0.5f }, { 1, 0.5f, 1, 0 }, { 1, 0, 0, 0 } } },
+	{ 'E', 0.6f, 4, { { 1, 1, 0, 1 }, { 0, 1, 0, 0 }, { 0, 0, 1, 0 }, { 0, 0.5f, 0.75f, 0.5f } } },
+	{ 'W', 0.95f, 4, { { 0, 1, 0.22f, 0 }, { 0.22f, 0, 0.5f, 0.6f }, { 0.5f, 0.6f, 0.78f, 0 }, { 0.78f, 0, 1, 1 } } },
+};
+
+static const struct glyph *glyph_of(char c)
+{
+	for (size_t i = 0; i < sizeof glyphs / sizeof glyphs[0]; i++)
+		if (glyphs[i].c == c)
+			return &glyphs[i];
+	return NULL;
+}
+
+/* text flat on the floor, h tall, centred on (x, z) at height y, north up. */
+static void ov_text(struct ov *o, const char *text, float x, float z, float y, float h)
+{
+	const float gap = 0.3f * h, w = 0.16f * h;
+	float total = 0;
+	for (const char *c = text; *c; c++) {
+		const struct glyph *g = glyph_of(*c);
+		total += (g ? g->w : 0.6f) * h + (c[1] ? gap : 0);
+	}
+	float left = x - total / 2;
+	for (const char *c = text; *c; c++) {
+		const struct glyph *g = glyph_of(*c);
+		float gw = (g ? g->w : 0.6f) * h;
+		for (int k = 0; g && k < g->n; k++) {
+			const float *sg = g->seg[k];
+			ov_stroke(o, left + sg[0] * gw, z + h / 2 - sg[1] * h, left + sg[2] * gw, z + h / 2 - sg[3] * h, y, w);
+		}
+		left += gw + gap;
+	}
+}
+
+/* A cell's outline, inset by in, w wide. */
+static void ov_cell_box(struct ov *o, int cx, int cz, float y, float in, float w)
+{
+	float x0 = 4.f * cx + in, x1 = 4.f * cx + 4 - in, z0 = -(4.f * cz + in), z1 = -(4.f * cz + 4 - in);
+	ov_stroke(o, x0, z0, x1, z0, y, w);
+	ov_stroke(o, x1, z0, x1, z1, y, w);
+	ov_stroke(o, x1, z1, x0, z1, y, w);
+	ov_stroke(o, x0, z1, x0, z0, y, w);
+}
+
+/* The room's cells: a quad on each floor cell at its height, inset so the grid shows between them;
+ * green where the start reaches, orange where it does not. */
+static void room_cells(struct rb3d_view *v, struct ov *o)
+{
+	const int N = RQ_GLB_ROOM_CELLS;
+	for (int pass = 0; pass < 2; pass++) {
+		int want = pass ? RQ_GLB_CELL_FLOOR : RQ_GLB_CELL_REACHED;
+		if (pass)
+			ov_part(o, GL_TRIANGLES, 1.0f, 0.45f, 0.15f, 0.5f);
+		else
+			ov_part(o, GL_TRIANGLES, 0.3f, 0.9f, 0.4f, 0.3f);
+		for (int i = 0; i < N * N; i++) {
+			if (v->room_cells[i] != want)
+				continue;
+			int cx = i % N, cz = i / N;
+			float y = v->room_height[i] + 0.08f;
+			ov_quad(o, 4.f * cx + 0.3f, -(4.f * cz + 0.3f), 4.f * cx + 3.7f, -(4.f * cz + 3.7f), y);
+		}
+	}
+}
+
+/* The room's markers on their cells: the start's arrow toward its facing in white, each exit's letter
+ * in cyan with a dot on the cell the party arrives on, the spots' numbers (from 1, in their order) in
+ * yellow, the wide spots' rings and numbers in pink. */
+static void room_marks(struct rb3d_view *v, struct ov *o)
+{
+	const struct rq_glb_marks *m = &v->room_marks;
+	const float lift = 0.15f;
+	if (m->has_start) {
+		ov_part(o, GL_TRIANGLES, 1.0f, 1.0f, 1.0f, 1.0f);
+		int x = m->start.x, z = m->start.z;
+		float y = room_floor_at(v, x, z) + lift, cx = 4.f * x + 2, cz = -(4.f * z + 2);
+		/* forward and right in the file's x and z: north is -z */
+		float fx = m->facing == 'E' ? 1.f : m->facing == 'W' ? -1.f : 0.f;
+		float fz = m->facing == 'N' ? -1.f : m->facing == 'S' ? 1.f : 0.f;
+		float rx = -fz, rz = fx;
+		ov_stroke(o, cx - fx * 1.4f, cz - fz * 1.4f, cx + fx * 1.4f, cz + fz * 1.4f, y, 0.4f);
+		ov_stroke(o, cx + fx * 1.4f, cz + fz * 1.4f, cx + fx * 0.3f + rx * 1.0f, cz + fz * 0.3f + rz * 1.0f, y, 0.4f);
+		ov_stroke(o, cx + fx * 1.4f, cz + fz * 1.4f, cx + fx * 0.3f - rx * 1.0f, cz + fz * 0.3f - rz * 1.0f, y, 0.4f);
+		ov_cell_box(o, x, z, y, 0.15f, 0.2f);
+	}
+	static const char sides[4] = { 'N', 'S', 'E', 'W' };
+	static const int dx[4] = { 0, 0, -1, 1 }, dz[4] = { -1, 1, 0, 0 };   /* toward the room, as the check's */
+	ov_part(o, GL_TRIANGLES, 0.35f, 0.85f, 1.0f, 1.0f);
+	for (int s = 0; s < 4; s++) {
+		if (!m->has_exit[s])
+			continue;
+		int x = m->exits[s].x, z = m->exits[s].z;
+		float y = room_floor_at(v, x, z) + lift;
+		char t[2] = { sides[s], 0 };
+		ov_text(o, t, 4.f * x + 2, -(4.f * z + 2), y, 2.4f);
+		ov_cell_box(o, x, z, y, 0.15f, 0.2f);
+		int ax = x + dx[s], az = z + dz[s];
+		float ay = room_floor_at(v, ax, az) + lift;
+		ov_quad(o, 4.f * ax + 1.6f, -(4.f * az + 1.6f), 4.f * ax + 2.4f, -(4.f * az + 2.4f), ay);
+	}
+	char num[16];
+	ov_part(o, GL_TRIANGLES, 1.0f, 0.85f, 0.25f, 1.0f);
+	for (int i = 0; i < m->nspots; i++) {
+		int x = m->spots[i].x, z = m->spots[i].z;
+		snprintf(num, sizeof num, "%d", i + 1);
+		ov_text(o, num, 4.f * x + 2, -(4.f * z + 2), room_floor_at(v, x, z) + lift, 2.0f);
+	}
+	ov_part(o, GL_TRIANGLES, 1.0f, 0.45f, 0.95f, 1.0f);
+	for (int i = 0; i < m->nwide; i++) {
+		int x = m->wide[i].x, z = m->wide[i].z;
+		float y = room_floor_at(v, x, z) + lift, cx = 4.f * x + 2, cz = -(4.f * z + 2);
+		for (int k = 0; k < 8; k++) {
+			float a0 = (float)k * 3.14159265f / 4, a1 = (float)(k + 1) * 3.14159265f / 4;
+			ov_stroke(o, cx + 1.8f * cosf(a0), cz + 1.8f * sinf(a0), cx + 1.8f * cosf(a1), cz + 1.8f * sinf(a1), y, 0.22f);
+		}
+		snprintf(num, sizeof num, "%d", i + 1);
+		ov_text(o, num, cx, cz, y, 1.6f);
+	}
+}
+
+/* The room's cells, the walk mesh and the skeleton as lines, and the room's markers, over the
+ * picture tex in the frame's camera. */
 static void overlays(struct rb3d_view *v, const struct rb3d_draw *d, GLuint tex, int w, int h)
 {
 	struct RE_instance *inst = view_inst(v);
@@ -1529,17 +1989,26 @@ static void overlays(struct rb3d_view *v, const struct rb3d_draw *d, GLuint tex,
 		return;
 	bool skel = d->skeleton && v->heads && inst->model->nr_bones > 0;
 	bool walk = d->walk && v->nwalk > 0;
-	if (!skel && !walk)
+	bool cells = d->cells && v->room_cells;
+	bool marks = d->marks && v->room_cells;
+	if (!skel && !walk && !cells && !marks)
 		return;
 	if (inst->local_transform_needs_update)
 		RE_instance_update_local_transform(inst);
-	int nb = inst->model->nr_bones;
-	size_t cap = (size_t)(skel ? nb : 0) * 6 + (size_t)(walk ? v->nwalk : 0) * 6;
-	float *pts = xmalloc((cap ? cap : 6) * sizeof(float));
-	int nskel = 0, nwalk = 0;
+	struct ov o = { 0 };
+	if (cells)
+		room_cells(v, &o);
+	if (walk) {
+		ov_part(&o, GL_LINES, 0.35f, 0.85f, 1.0f, 0.75f);
+		for (int i = 0; i < v->nwalk; i++)
+			for (int e = 0; e < 2; e++)
+				ov_point(&o, v->walk[(size_t)i * 6 + e * 3], v->walk[(size_t)i * 6 + e * 3 + 1],
+				         v->walk[(size_t)i * 6 + e * 3 + 2]);
+	}
 	if (skel) {
 		/* Each bone's head now: its skin matrix (row-major, from the frame or the rest pose's
 		 * identity) applied to its head in the rest pose. */
+		int nb = inst->model->nr_bones;
 		float *now = xmalloc((size_t)nb * 3 * sizeof(float));
 		for (int i = 0; i < nb; i++) {
 			float h3[3];
@@ -1547,26 +2016,23 @@ static void overlays(struct rb3d_view *v, const struct rb3d_draw *d, GLuint tex,
 			const float (*bt)[4] = (const float (*)[4])inst->bone_transforms[i];
 			for (int r = 0; r < 3; r++)
 				h3[r] = bt[r][0] * rest[0] + bt[r][1] * rest[1] + bt[r][2] * rest[2] + bt[r][3];
-			place_point(inst->local_transform, h3, &now[i * 3]);
+			memcpy(&now[i * 3], h3, sizeof h3);
 		}
+		ov_part(&o, GL_LINES, 1.0f, 0.82f, 0.25f, 1.0f);
 		for (int i = 0; i < nb; i++) {
 			int parent = inst->model->bones[i].parent;
 			if (parent < 0)
 				continue;
-			memcpy(&pts[(size_t)nskel * 6], &now[parent * 3], 3 * sizeof(float));
-			memcpy(&pts[(size_t)nskel * 6 + 3], &now[i * 3], 3 * sizeof(float));
-			nskel++;
+			ov_point(&o, now[parent * 3], now[parent * 3 + 1], now[parent * 3 + 2]);
+			ov_point(&o, now[i * 3], now[i * 3 + 1], now[i * 3 + 2]);
 		}
 		free(now);
 	}
-	if (walk) {
-		for (int i = 0; i < v->nwalk; i++) {
-			float *out = &pts[(size_t)(nskel + i) * 6];
-			place_point(inst->local_transform, &v->walk[(size_t)i * 6], out);
-			place_point(inst->local_transform, &v->walk[(size_t)i * 6 + 3], out + 3);
-		}
-		nwalk = v->nwalk;
-	}
+	if (marks)
+		room_marks(v, &o);
+	/* every point is in the model's space: through its place, angles and scale into the world */
+	for (int i = 0; i < o.n; i++)
+		place_point(inst->local_transform, &o.pts[(size_t)i * 3], &o.pts[(size_t)i * 3]);
 	mat4 view, proj, mvp;
 	RE_calc_view_matrix(&v->plugin->camera, NULL, view);
 	glm_mat4_copy(v->plugin->proj_transform, proj);
@@ -1582,19 +2048,18 @@ static void overlays(struct rb3d_view *v, const struct rb3d_draw *d, GLuint tex,
 	glUniformMatrix4fv(own.line_mvp, 1, GL_FALSE, mvp[0]);
 	glBindVertexArray(own.line_vao);
 	glBindBuffer(GL_ARRAY_BUFFER, own.line_vbo);
-	glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)((size_t)(nskel + nwalk) * 6 * sizeof(float)), pts, GL_STREAM_DRAW);
-	if (nwalk) {
-		glUniform4f(own.line_color, 0.35f, 0.85f, 1.0f, 0.75f);
-		glDrawArrays(GL_LINES, nskel * 2, nwalk * 2);
-	}
-	if (nskel) {
-		glUniform4f(own.line_color, 1.0f, 0.82f, 0.25f, 1.0f);
-		glDrawArrays(GL_LINES, 0, nskel * 2);
+	glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)((size_t)(o.n ? o.n : 1) * 3 * sizeof(float)), o.pts, GL_STREAM_DRAW);
+	for (int k = 0; k < o.nparts; k++) {
+		int first = o.part[k].first, end = k + 1 < o.nparts ? o.part[k + 1].first : o.n;
+		if (end <= first)
+			continue;
+		glUniform4f(own.line_color, o.part[k].c[0], o.part[k].c[1], o.part[k].c[2], o.part[k].c[3]);
+		glDrawArrays(o.part[k].mode, first, end - first);
 	}
 	glBindBuffer(GL_ARRAY_BUFFER, 0);
 	glBindVertexArray(0);
 	glUseProgram(0);
-	free(pts);
+	free(o.pts);
 }
 
 /* A boned model in its rest pose casts its shadow from the sphere the engine works out while a

@@ -53,6 +53,8 @@ struct rb3d_model {
 	int entry;           /* the first MonsterInfo entry that draws it (its no), or -1 */
 	int nentries;        /* the entries that draw it */
 	int bg_no;           /* its number in BattleBackground.acx, or -1 */
+	int *map_nos;        /* a room: its numbers in MapInfo.acx, the map numbers the game loads it by */
+	int nmap_nos;
 	int object;          /* its number in MapObject.acx, or -1 */
 	int obj_state;       /* MapObject.acx: how a map shows its motion (0 still, 1 once, 2 round) */
 	int obj_begin, obj_end, obj_loop_begin, obj_loop_end;   /* MapObject.acx: its motion's frames */
@@ -116,6 +118,11 @@ void rb3d_fight_play(const struct rb3d_motion *mo, struct rb3d_play *out);
 /* A prop's motion as a map shows it (MapObject.acx): from its first frame round (state 2) or once
  * (1), or still on its first frame (0). */
 void rb3d_map_play(const struct rb3d_model *m, struct rb3d_play *out);
+/* The party's figure on a quest's map, as the game makes it (３Ｄキャラ_作成(200, ...): the model
+ * table's 200, Rance's): its model's index in l, its idle's MOT in the archive's bytes (NULL without
+ * one) as play plays it, and its size. False when l has no such entry or model. */
+#define RB3D_FIGURE_ENTRY 200
+bool rb3d_list_figure(const struct rb3d_list *l, int *model, const char **mot, struct rb3d_play *play, float *scale);
 /* The frames a play shows: from its start to its end (once) or to its loop's end (round). */
 void rb3d_play_frames(const struct rb3d_play *p, int *first, int *last);
 
@@ -195,6 +202,34 @@ struct rq_glb *rb3d_open_moves(struct aar_archive *red, const struct rb3d_model 
                                const char *name, uint8_t *(*read)(void *ctx, const char *path, size_t *size),
                                void *ctx, struct rq_glb_report *report, char *why, size_t n);
 
+/* A room of a mod's own (a model read by rq_glb_open_room, loaded with rb3d_set_mod_model) with its
+ * cells and markers, drawn over it by rb3d_draw's cells and marks: cells and height as
+ * rq_glb_room_cells gives them (50 by 50, cells[x + 50 z]: RQ_GLB_CELL_OFF, _FLOOR or _REACHED) and
+ * marks its markers (rq_glb_room_marks, or a mod's call's in their place; NULL: none). The view copies
+ * them; NULL cells takes them away, as does rb3d_view_load. */
+struct rq_glb_marks;
+void rb3d_view_set_room(struct rb3d_view *v, const uint8_t *cells, const float *height,
+                        const struct rq_glb_marks *marks);
+/* Where the party stands at a room's start: the centre of the start's cell on the walk mesh, in the
+ * world (the room's space through its place, y up, metres). False without a room's start on the
+ * floor. */
+bool rb3d_view_room_start(const struct rb3d_view *v, float out[3]);
+/* The room's cell under the point u, t of the view's last frame (0 to 1 from its top left): the
+ * nearest floor cell the ray from the camera meets at its height, else the cell it meets at 0 m;
+ * false off the room's 50 by 50 cells, or with no room. */
+bool rb3d_view_pick_cell(const struct rb3d_view *v, float u, float t, int *x, int *z);
+/* Where the middle of the room's cell x, z (on the floor, else at 0 m) is on the view's last frame:
+ * u, t from its top left, 0 to 1 inside it; false behind the camera, or with no room. */
+bool rb3d_view_cell_at(const struct rb3d_view *v, int x, int z, float *u, float *t);
+
+/* A game model standing on a room for its size (Rance's figure on a quest's map, the model table's
+ * 200): the model at path at scale, at pos (in the world: rb3d_view_room_start), turned to
+ * facing ('N', 'E', 'S' or 'W', as a room's start faces), playing its motion (a MOT's name in the
+ * archive's bytes; NULL: none) as play says. path NULL takes it away, as does rb3d_view_load. False
+ * with a message when it does not load. */
+bool rb3d_view_figure(struct rb3d_view *v, const char *path, float scale, const float pos[3], char facing,
+                      const char *motion, const struct rb3d_play *play, char *err, size_t n);
+
 /* Plays a motion of the model's folder, by its MOT's name in the archive's bytes ("gokiburi_taiki"),
  * with its .txa if the folder has one; NULL or "" stops it: the model in its rest pose. It plays the
  * whole MOT, round and round, until rb3d_view_play sets the game's frames. */
@@ -219,10 +254,17 @@ struct rb3d_draw {
 	bool shadow;         /* with a fight background: the shadow */
 	bool skeleton;       /* lines from each bone to its parent */
 	bool walk;           /* the walk mesh's edges */
+	bool cells;          /* a room's cells (rb3d_view_set_room): the floor tinted, green where the start
+	                        reaches it, orange where it does not */
+	bool marks;          /* a room's markers: the start's arrow, the exits' letters (each arrival's cell
+	                        with a dot), the spots' numbers, the wide spots' rings and numbers */
+	bool map_camera;     /* a room: the game's camera on a quest's map, on the party at the start (35 m
+	                        from it, 52 degrees down, facing north, 60 degrees across, 5 to 200 m) */
 	int back;            /* under the model: black (the renderer's own), white, or see-through
 	                        (the frame drawn over black and over white, the alpha from the two) */
 	bool fight_camera;   /* with a fight background: the game's camera and projection */
-	float yaw, pitch;    /* the orbit camera, in degrees, around the model's box (a room's: its walk mesh's) */
+	float yaw, pitch;    /* the orbit camera, in degrees, around the model's box (a room's: its walk mesh's);
+	                        yaw 0 and pitch -90 look straight down with north up */
 	float zoom;          /* 1: the whole box in view; 2: twice as close */
 	float pan_x, pan_y;  /* the orbit's centre moved, in the box's radii */
 	float fov;           /* the orbit camera's horizontal field of view, in degrees */

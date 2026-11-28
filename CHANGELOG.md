@@ -4,8 +4,8 @@ Each version, newest first. A version in RQ MOD's package is named in RQ MOD's o
 
 ## 1.5.0 (not released)
 
-A model of a mod's own opened and checked as RQ MOD reads it, the game's models read back so, and the
-export's files kept whole through Blender.
+A model or a room of a mod's own opened and checked as RQ MOD reads it, the game's models read back
+so, and the export's files kept whole through Blender.
 
 - **A model of a mod's own** (a `.glb`, or a `.gltf` with its files beside it) opens in the 3D tab:
   **Open a model file (.glb, .gltf)...** at the top of the list, a file dropped on the window, or its
@@ -33,6 +33,34 @@ export's files kept whole through Blender.
   **`--shot 3d --model FILE`** draws a model file: `--motion`
   takes one of its animations or a moment (`idle`, `attack`, `big_attack`, `damage`, `none`), `--base`
   the game monster beside it (`none`: alone) and `--model-scale` its size.
+- **A room of a mod's own** (RQ MOD 2.74.0's `rq.dungeon.room`) opens in the 3D tab the same way: a
+  file in a folder named `rooms`, or with a walk mesh (a mesh named `walk` or `collision`), is read
+  as a room's file, and **Read it as a room** on the right reads a file the other way. The view draws
+  the room with its floor cells (the 50 by 50 of 4 m whose middle is over the walk mesh: green where
+  the start reaches them across the walk mesh's edges, orange where it does not), its markers on
+  their cells (the start's arrow, the exits' letters with a dot on the cell the party arrives on, the
+  spots' numbers, the wide spots' rings), the walk mesh's lines, and Rance's figure on the start,
+  facing as the start faces, for the size. **From above** looks straight down with north at the top;
+  **Map camera** shows the room as the game's camera on a quest's map does, on the party at the
+  start (35 m away, 52 degrees down, 60 degrees across). The mouse names the cell under it, its
+  height, what stands on it, and where it lies in Blender. On the right: RQ MOD's errors and notes
+  for the room (its walk mesh's and its markers', as `rq.dungeon.room` checks them), its walk mesh's
+  triangles and points (with the points welded and the triangles of no area left out), its floor
+  cells and those the start reaches, each marker's cell, then the `rq.dungeon.room` line and an area
+  of a quest's map on the room. A file with no start gets a start in its line, on the floor cell
+  nearest the middle of the floor, and the view's reach is from there.
+- **The game's rooms give a Lua line**: each map number the game loads a room by that a mod's quest
+  map takes, as an area's `tileset` and `room` (the stock rooms: `mapA_news01` is the Cave's 201) or
+  its `fixed` map with the exits it has.
+- **`--check-model FILE --room`** reads the file as a room's file: its lines "as a room" (`room` in the
+  JSON) give its walk mesh, its floor cells and those the start reaches, each marker's cell (an exit
+  with the cell the party arrives on), the start the line gives when the file has none, and the Lua
+  line; the exit code is 3 when RQ MOD would refuse the room. With the game found, it draws the room
+  from above with its cells and markers, with each floor cell named back by the mouse's own look-up
+  (`cells_picked` and `cells_shown` in `drawn`), then by the map's camera with Rance on the start.
+  Without `--room`, a file with a walk mesh gets a line saying so. **`--shot 3d --model FILE --room`**
+  draws a room's file from above, north at the top, with its cells, markers and Rance;
+  **`--map-camera`** by the game's camera on a quest's map.
 - The check decodes each picture of a model file, as RQ MOD decodes it when the model loads: one that
   does not decode is a note (RQ MOD draws its material's colour in its place), where opening a file
   reads only the pictures' headers. The reader's messages are clearer for a file of another kind

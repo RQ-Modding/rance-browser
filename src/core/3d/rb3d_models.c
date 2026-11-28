@@ -422,6 +422,11 @@ bool rb3d_list_read(struct aar_archive *red, const char *game_dir, const struct 
 			if (a->column_types[1] != ACX_STRING || a->column_types[5] != ACX_STRING)
 				break;
 			int i = rb3d_list_find(out, RB3D_MAP, acx_get_string(a, r, 1)->text);
+			if (i >= 0 && a->column_types[0] == ACX_INT) {
+				struct rb3d_model *m = &out->m[i];
+				m->map_nos = xrealloc(m->map_nos, (m->nmap_nos + 1) * sizeof *m->map_nos);
+				m->map_nos[m->nmap_nos++] = acx_get_int(a, r, 0);
+			}
 			if (i >= 0 && !out->m[i].label[0]) {
 				free(out->m[i].label);
 				out->m[i].label = xstrdup(acx_get_string(a, r, 5)->text);
@@ -521,6 +526,28 @@ void rb3d_fight_play(const struct rb3d_motion *mo, struct rb3d_play *out)
 		out->loop = false;
 		out->start = out->end = mo->begin;
 	}
+}
+
+bool rb3d_list_figure(const struct rb3d_list *l, int *model, const char **mot, struct rb3d_play *play, float *scale)
+{
+	const struct rb3d_entry *e = rb3d_list_entry(l, RB3D_FIGURE_ENTRY);
+	int k = e ? rb3d_list_find(l, RB3D_CHARA, e->poly) : -1;
+	if (k < 0)
+		return false;
+	*model = k;
+	*scale = e->scale;
+	*mot = NULL;
+	for (int i = 0; i < e->nmotions; i++) {
+		if (e->motions[i].slot != 0)
+			continue;
+		int j = rb3d_model_mot(&l->m[k], e->motions[i].data);
+		if (j >= 0) {
+			*mot = l->m[k].mots_raw[j];
+			rb3d_fight_play(&e->motions[i], play);
+		}
+		break;
+	}
+	return true;
 }
 
 /* T_MapObject sets a prop's motion with MapObject.acx's state on its first frame; 置物_戻し puts

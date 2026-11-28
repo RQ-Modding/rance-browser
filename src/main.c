@@ -10,12 +10,13 @@
  *   rance-browser --shot TAB FILE.png [--select N|NAME] [--grid] [--frame N] [--file PATH]
  *                 [--motion NAME] [--fight BG] [--fight-camera] [--walk] [--bones] [--size WxH] [--scale F]
  *                 [--texture NAME=FILE.png[,...]]... [--colors NAME=H[,S[,L]]]... [--view-only]
- *                 [--model FILE.glb [--base N|none] [--model-scale F]]
+ *                 [--model FILE.glb [--base N|none] [--model-scale F] [--room] [--map-camera]]
  *                                            draw one tab offscreen and save it (the guides' pictures)
- *   rance-browser --check-model FILE [--game DIR] [--animations-for MODEL] [--out FILE.json]
+ *   rance-browser --check-model FILE [--game DIR] [--animations-for MODEL | --room] [--out FILE.json]
  *                                            a model file of a mod's own checked as RQ MOD reads it
  *                                            (exit 3 when RQ MOD refuses it), drawn with the game;
- *                                            --animations-for: an animations file for a game model
+ *                                            --animations-for: an animations file for a game model;
+ *                                            --room: a room's file
  *   rance-browser --export OUT.glb --select NAME [--texture NAME=FILE.png[,...]]... [--colors ...]...
  *   rance-browser --export DIR (--select NAME | --kind KIND | --all)
  *                                            3D models as glTF files, a folder's with export.json
@@ -90,6 +91,8 @@ static struct {
 	int base;                  /* --base: the model file's base (0: the Cockroach's, -1: none beside it) */
 	bool base_given;
 	float model_scale;         /* --model-scale: the size its Lua line gives, or 0 */
+	bool room;                 /* --room: --check-model's or --model's file read as a room's */
+	bool map_camera;           /* --map-camera: --model's room by the map's camera (and --room) */
 } A = { .shot_tab = -1, .select = -1, .w = 1440, .h = 860 };
 
 /* A model file of a mod's own, by its name's end. */
@@ -105,13 +108,16 @@ static void usage(void)
 	printf(APP_NAME " " BROWSER_VERSION ": the files of AliceSoft's System 4 games.\n\n"
 	       "  " APP_EXE " [--game DIR] [--scale F] [FILE.aff|FILE.swf|FILE.glb|FILE.gltf]\n"
 	       "  " APP_EXE " --check [--game DIR] [--out FILE]\n"
-	       "  " APP_EXE " --check-model FILE [--game DIR] [--animations-for MODEL] [--out FILE.json]\n"
+	       "  " APP_EXE " --check-model FILE [--game DIR] [--animations-for MODEL | --room] [--out FILE.json]\n"
 	       "      a model file of a mod's own (.glb, .gltf) checked as RQ MOD reads it: its problems, what it\n"
 	       "      is and the animation each moment of a fight plays; with the game, also drawn through every\n"
 	       "      frame of each animation and in a fight (exit 3 when RQ MOD refuses it)\n"
 	       "      --animations-for MODEL: the file as an animations file for a game model (its folder,\n"
 	       "      Kind/folder or a monster's model number: gokiburi, 100122), as RQ MOD reads one for\n"
 	       "      rq.monster.model's animations, and drawn on that model (takes the game)\n"
+	       "      --room: the file as a room's, as RQ MOD reads one for rq.dungeon.room: its walk mesh, its\n"
+	       "      floor cells, its markers and the Lua line; with the game, drawn from above with its cells and\n"
+	       "      markers and by the map's camera with Rance at the start (exit 3 when RQ MOD refuses it)\n"
 	       "  " APP_EXE " --shot TAB FILE.png [--game DIR] [--select N|NAME] [--grid] [--frame N] [--file PATH]\n"
 	       "            [--motion NAME] [--fight BG] [--fight-camera] [--walk] [--bones] [--size WxH] [--scale F]\n"
 	       "      TAB: cgs, flash, music, sounds, voices, 3d, textures, pictures, dungeons or names\n"
@@ -134,6 +140,9 @@ static void usage(void)
 	       "      --motion then takes its animation's name, a moment (idle, attack, big_attack, damage) or none;\n"
 	       "      --base N: the game monster's model it is based on, beside it in a fight (default\n"
 	       "      100122, the Cockroach; none: alone); --model-scale F: the size its Lua line gives it\n"
+	       "      --room: the file read as a room's (a file in a folder named rooms, or with a walk mesh, is\n"
+	       "      one by itself), seen from above, north at the top, with its cells, markers and Rance at its\n"
+	       "      start; --map-camera: by the game's camera on a quest's map, on the party at the start\n"
 	       "  " APP_EXE " --export OUT.glb --select NAME [--game DIR] [--texture NAME=FILE.png[,...]]...\n"
 	       "            [--colors NAME=H[,S[,L]]]...\n"
 	       "  " APP_EXE " --export DIR (--select NAME | --kind KIND | --all) [--game DIR]\n"
@@ -316,6 +325,10 @@ static void parse_args(int argc, char **argv)
 			A.moves_for = argv[++i];
 		} else if (!strcmp(a, "--model") && i + 1 < argc) {
 			A.model = argv[++i];
+		} else if (!strcmp(a, "--room")) {
+			A.room = true;
+		} else if (!strcmp(a, "--map-camera")) {
+			A.room = A.map_camera = true;
 		} else if (!strcmp(a, "--base") && i + 1 < argc) {
 			const char *v = argv[++i];
 			char *end = NULL;
@@ -648,7 +661,8 @@ int main(int argc, char **argv)
 	if ((A.ntries && !(A.export_out || shot3d)) || (A.view_only && !shot3d) ||
 	    (A.tex_out && (A.shot_path || A.export_out || A.check)) || (A.decode_in && (A.shot_path || A.export_out || A.check || A.tex_out)) ||
 	    (A.check_model && (A.check || A.shot_path || A.export_out || A.roundtrip_out || A.tex_out || A.decode_in || A.model)) ||
-	    (A.moves_for && !A.check_model) ||
+	    (A.moves_for && !A.check_model) || (A.room && A.moves_for) ||
+	    (A.room && !(A.check_model || (A.model && shot3d))) || (A.map_camera && A.check_model) ||
 	    ((A.base_given || A.model_scale) && !(A.model && shot3d)) || (A.model && A.shot_path && !shot3d) ||
 	    (A.model && shot3d && (A.select >= 0 || A.select_name)) || (A.model && (A.export_out || A.roundtrip_out || A.tex_out))) {
 		usage();
@@ -663,7 +677,7 @@ int main(int argc, char **argv)
 	if (!find_game(dir, sizeof dir)) {
 		/* a model file is checked without a game too: then not drawn */
 		if (A.check_model)
-			return run_check_model(NULL, A.check_model, A.out, A.moves_for);
+			return run_check_model(NULL, A.check_model, A.out, A.moves_for, A.room);
 		if (A.check)
 			return run_check(dir[0] ? dir : "(none)", A.out);
 		if (A.shot_path || A.export_out || A.roundtrip_out || A.tex_out)
@@ -671,7 +685,7 @@ int main(int argc, char **argv)
 		return 1;
 	}
 	if (A.check_model)
-		return run_check_model(dir, A.check_model, A.out, A.moves_for);
+		return run_check_model(dir, A.check_model, A.out, A.moves_for, A.room);
 	if (A.check)
 		return run_check(dir, A.out);
 	if (A.tex_out) {
@@ -769,7 +783,7 @@ int main(int argc, char **argv)
 	if (A.shot_path && A.shot_tab == TAB_3D) {
 		char why[1200] = "";
 		if (A.model) {
-			if (!tab3d_file_shot(A.model, A.base_given ? A.base : 0, A.model_scale, why, sizeof why)) {
+			if (!tab3d_file_shot(A.model, A.base_given ? A.base : 0, A.model_scale, A.room, why, sizeof why)) {
 				fprintf(stderr, APP_EXE ": %s\n", why);
 				return 1;
 			}
@@ -787,7 +801,8 @@ int main(int argc, char **argv)
 		} else if (!A.select_name) {
 			tab3d_select(A.select);
 		}
-		struct shot3d s = { A.motion, A.frame, A.frame_given, A.fight, A.fight_camera, A.walk, A.bones, A.tries, A.ntries };
+		struct shot3d s = { A.motion, A.frame, A.frame_given, A.fight, A.fight_camera, A.walk, A.bones, A.tries, A.ntries,
+		                    A.room, A.map_camera };
 		if (!tab3d_shot(&s, why, sizeof why)) {
 			fprintf(stderr, APP_EXE ": %s\n", why);
 			return 1;

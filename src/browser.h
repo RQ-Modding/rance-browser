@@ -234,6 +234,10 @@ struct mod_model {
 	int moment[MOMENT_COUNT]; /* the animation each moment plays by default, or -1 */
 	int others[MOMENT_COUNT]; /* more animations whose names the default left aside for it */
 	int walk, walk_others;    /* the same for the walk of the party's figure (aruki) */
+	/* an animations file for a game model (mod_model_open_moves); NULL and 0 for a model of its own */
+	char *game_folder;        /* the game model's folder: gokiburi */
+	char *game_path;          /* its path in the archive's bytes, as the 3D view loads it */
+	int moved;                /* the game model's bones the file moves (bones: all of them) */
 };
 /* The path the 3D view loads a mod's model from (rb3d_set_mod_model): RQ MOD's mark for one. */
 #define MOD_MODEL_PATH "Data\\PolyData\\Chara\\*g1\\mod_model"
@@ -241,6 +245,13 @@ struct mod_model {
  * outside it, as RQ MOD reads none outside a mod's. False, with the reason in why, when it does not
  * read at all (gone, a folder, too large); else true, with glb NULL when the reader refused it. */
 bool mod_model_open(const char *path, struct mod_model *out, char *why, size_t n);
+/* The same for a mod's animations file for the game model `game` (a model of the list read from red),
+ * read as RQ MOD reads one for rq.monster.model's animations: the game model's own mesh and bones with
+ * the file's animations. False with the reason in why also when the game model's .POL does not read. */
+struct aar_archive;
+struct rb3d_model;
+bool mod_model_open_moves(const char *path, struct aar_archive *red, const struct rb3d_model *game,
+                          struct mod_model *out, char *why, size_t n);
 void mod_model_free(struct mod_model *m);
 /* The animation of the file named name (UTF-8, as the file names it), or -1. */
 int mod_model_anim(const struct mod_model *m, const char *name);
@@ -261,7 +272,7 @@ void mod_model_figure_line(const struct mod_model *m, char *out, size_t n);
  * is printed (out_path: also as JSON); with a game folder (dir, may be NULL), also loaded by the 3D
  * view and each animation played and drawn through every frame. 0 when RQ MOD takes it, 3 when it
  * refuses it (or the view could not draw what the reader took), 1 when it could not be checked. */
-int run_check_model(const char *dir, const char *file, const char *out_path);
+int run_check_model(const char *dir, const char *file, const char *out_path, const char *moves_for);
 
 /* A batch save, a few files per frame with a progress window (tab_pictures.c). */
 typedef bool (*batch_fn)(int i, const char *dir);

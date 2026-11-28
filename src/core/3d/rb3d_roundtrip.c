@@ -63,7 +63,7 @@
 /* ---- the differences ---- */
 
 struct kind {
-	const char *what;
+	char *what;
 	int count;
 	cJSON *first;
 };
@@ -88,20 +88,24 @@ struct rt {
 	int bones_moved;        /* the file's bones at another number than the game's */
 	int triangles_moved;    /* triangles at another place in their mesh, or from another corner */
 	int normals_rebuilt;    /* normals the program made again: beside a triangle of no area (at_doubled), or straight up (straight_up) */
+	/* put before each difference's kind: the file read as an animations file (compare_moves) */
+	const char *prefix;
 };
 
 static void diff(struct rt *r, const char *what, const char *fmt, ...)
 {
 	r->ndiffs++;
+	char key[200];
+	snprintf(key, sizeof key, "%s%s", r->prefix ? r->prefix : "", what);
 	struct kind *k = NULL;
 	for (int i = 0; i < r->nkinds; i++) {
-		if (!strcmp(r->kinds[i].what, what))
+		if (!strcmp(r->kinds[i].what, key))
 			k = &r->kinds[i];
 	}
 	if (!k) {
 		r->kinds = xrealloc(r->kinds, (r->nkinds + 1) * sizeof *r->kinds);
 		k = &r->kinds[r->nkinds++];
-		k->what = what;
+		k->what = xstrdup(key);
 		k->count = 0;
 		k->first = cJSON_CreateArray();
 	}
@@ -117,8 +121,10 @@ static void diff(struct rt *r, const char *what, const char *fmt, ...)
 
 static void rt_free(struct rt *r)
 {
-	for (int i = 0; i < r->nkinds; i++)
+	for (int i = 0; i < r->nkinds; i++) {
 		cJSON_Delete(r->kinds[i].first);
+		free(r->kinds[i].what);
+	}
 	free(r->kinds);
 	free(r->seen);
 }
@@ -1088,6 +1094,134 @@ static void compare_motions(struct rt *r, struct rb3d_view *game, struct rb3d_vi
 	}
 }
 
+/* ---- the file as an animations file ---- */
+
+static cJSON *number_or_null(double v)
+{
+	return isfinite(v) ? cJSON_CreateNumber(v) : cJSON_CreateNull();
+}
+
+/* The file another program wrote again read as an animations file for the game model, as RQ MOD
+ * reads one for rq.monster.model's animations (rq_glb_open_moves, the game's .POL its skeleton),
+ * and the game model loaded with its animations by the engine's model_load in the view mod; each
+ * of the game's motions then compared with the file's animation of its name as compare_motions
+ * compares them, every bone on every frame (one skin matrix, the game's bind: nothing is left to
+ * the program here). Its differences are the round trip's, under "as an animations file: ". A
+ * game model with no bone or no motion is not compared (the reader refuses an animations file for
+ * it). out gets "moves": what was compared, or "skipped" and why. */
+static void compare_moves(struct rt *r, struct rb3d_view *game, struct rb3d_view *mod, const struct rb3d_model *m,
+                          const cJSON *rep, const char *from, const char *name, cJSON *out)
+{
+	struct RE_instance *ia = rb3d_view_instance(game);
+	cJSON *mv = cJSON_AddObjectToObject(out, "moves");
+	const cJSON *anims = cJSON_GetObjectItemCaseSensitive(rep, "animations");
+	if (!ia->model->nr_bones) {
+		cJSON_AddStringToObject(mv, "skipped", "the game model has no bone");
+		return;
+	}
+	if (!cJSON_GetArraySize(anims)) {
+		cJSON_AddStringToObject(mv, "skipped", "the game model has no motion");
+		return;
+	}
+	r->prefix = "as an animations file: ";
+	struct archive *aar = rb3d_view_plugin(game)->aar;
+	const char *base = strrchr(m->path, '\\');
+	struct archive_data *f = RE_get_aar_entry(aar, m->path, base ? base + 1 : m->path, ".POL");
+	struct pol *pol = f ? pol_parse(f->data, f->size) : NULL;
+	if (f)
+		archive_free_data(f);
+	if (!pol) {
+		diff(r, "game models whose .POL does not read", "%s.POL does not read", m->path);
+		r->prefix = NULL;
+		return;
+	}
+	int nb = 0;
+	struct rq_glb_bone *bones = rq_glb_pol_bones(pol, &nb);
+	size_t size = 0;
+	uint8_t *data = file_read(from, &size);
+	struct rq_glb_report report = { 0 };
+	struct rq_glb *glb = data ? rq_glb_open_moves(data, size, name, NULL, NULL, bones, nb, &report) : NULL;
+	free(data);
+	cJSON *said = cJSON_AddArrayToObject(mv, "reader");
+	const char *first_error = NULL;
+	for (int i = 0; i < report.nproblems; i++) {
+		char line[900];
+		snprintf(line, sizeof line, "%s: %s", report.problems[i].error ? "error" : "note", report.problems[i].text);
+		cJSON_AddItemToArray(said, cJSON_CreateString(line));
+		if (report.problems[i].error && !first_error)
+			first_error = report.problems[i].text;
+	}
+	int *to_a = NULL;
+	if (!glb) {
+		diff(r, "files the reader refused", "%s", first_error ? first_error : "(no reason given)");
+		goto done;
+	}
+	struct rq_glb_info info;
+	rq_glb_info(glb, &info);
+	cJSON_AddNumberToObject(mv, "bones", info.bones);
+	cJSON_AddNumberToObject(mv, "moved", info.moved);
+	char marked[600], err[600];
+	rb3d_moves_path(m->path, marked, sizeof marked);
+	rb3d_set_mod_moves(marked, glb);
+	bool loaded = rb3d_view_load(mod, marked, err, sizeof err);
+	struct RE_instance *ib = loaded ? rb3d_view_instance(mod) : NULL;
+	rb3d_set_mod_moves(NULL, NULL);
+	if (!ib || !ib->model || ib->model->nr_bones != ia->model->nr_bones) {
+		diff(r, "game models that do not load", "%s", !loaded ? err : "the engine did not load the game's model with it");
+		goto done;
+	}
+	/* one .POL, so one order of bones */
+	to_a = xcalloc(ia->model->nr_bones, sizeof *to_a);
+	for (int i = 0; i < ia->model->nr_bones; i++)
+		to_a[i] = i;
+	int frames0 = r->frames, compared = 0;
+	double skin0 = r->max_skin;
+	r->max_skin = 0;
+	const cJSON *an;
+	cJSON_ArrayForEach(an, anims) {
+		const cJSON *jn = cJSON_GetObjectItemCaseSensitive(an, "name");
+		const cJSON *jf = cJSON_GetObjectItemCaseSensitive(an, "file");
+		if (!cJSON_IsString(jn) || !cJSON_IsString(jf))
+			continue;
+		char where[400];
+		snprintf(where, sizeof where, "animation \"%s\" (%s)", jn->valuestring, jf->valuestring);
+		int k = rq_glb_animation_find(glb, jn->valuestring);
+		const char *sjis = k >= 0 ? rq_glb_animation_mot_name(glb, k) : NULL;
+		/* the file's, which model_load put in the motion cache: never the archive's of that name */
+		if (!sjis || !ht_get(ib->model->mot_cache, sjis, NULL)) {
+			diff(r, "animations the model does not play", "%s: %s", where,
+			     k < 0 ? "the file has no animation of that name" : "model_load did not take it");
+			continue;
+		}
+		const char *raw = game_motion(m, jf->valuestring);
+		struct motion *mo_a = raw ? motion_load(raw, ia, aar) : NULL;
+		struct motion *mo_b = motion_load(sjis, ib, rb3d_view_plugin(mod)->aar);
+		if (!mo_a || !mo_b || !mo_a->mot || !mo_b->mot)
+			diff(r, "animations that do not load", "%s: it does not load from the %s", where,
+			     !mo_a || !mo_a->mot ? "game's files" : "file");
+		else
+			compare_mots(r, ia->model, ib->model, mo_a->mot, mo_b->mot, to_a, where);
+		compared++;
+		if (mo_a)
+			motion_free(mo_a);
+		if (mo_b)
+			motion_free(mo_b);
+	}
+	cJSON_AddNumberToObject(mv, "animations", compared);
+	cJSON_AddNumberToObject(mv, "frames", r->frames - frames0);
+	cJSON_AddItemToObject(mv, "largest_skin", number_or_null(r->max_skin));
+	r->frames = frames0;
+	r->max_skin = skin0;
+done:
+	r->prefix = NULL;
+	free(to_a);
+	rq_glb_report_free(&report);
+	if (glb)
+		rq_glb_free(glb);
+	free(bones);
+	pol_free(pol);
+}
+
 /* ---- the drawings ---- */
 
 static bool pixel_differs(const uint8_t *p, const uint8_t *q)
@@ -1223,11 +1357,6 @@ static void marked_path(const char *path, char *out, size_t n)
 		snprintf(out, n, "*g1\\%s", path);
 }
 
-static cJSON *number_or_null(double v)
-{
-	return isfinite(v) ? cJSON_CreateNumber(v) : cJSON_CreateNull();
-}
-
 bool rb3d_roundtrip(struct rb3d_view *game, struct rb3d_view *mod, const struct rb3d_list *l,
                     const struct rb3d_model *m, const char *glb_path, const char *from, cJSON *out, char *err,
                     size_t n)
@@ -1302,6 +1431,8 @@ bool rb3d_roundtrip(struct rb3d_view *game, struct rb3d_view *mod, const struct 
 	free(to_a);
 	rb3d_set_mod_model(NULL, NULL);
 	rq_glb_free(glb);
+	if (from)
+		compare_moves(&r, game, mod, m, rep, from, name, out);
 
 	/* what the export left out on purpose: those triangles are not in the file */
 	const cJSON *dropped = cJSON_GetObjectItemCaseSensitive(rep, "dropped");

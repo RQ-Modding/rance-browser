@@ -141,7 +141,7 @@ game has Rance Quest's 3D files.
 ```
 rance-browser [--game DIR] [--scale F] [FILE.aff|FILE.swf|FILE.glb|FILE.gltf]
 rance-browser --check [--game DIR] [--out FILE]
-rance-browser --check-model FILE [--game DIR] [--out FILE.json]
+rance-browser --check-model FILE [--game DIR] [--animations-for MODEL] [--out FILE.json]
 rance-browser --shot TAB FILE.png [--game DIR] [--select N|NAME] [--grid] [--frame N] [--file PATH]
               [--motion NAME] [--fight BG] [--fight-camera] [--walk] [--bones] [--size WxH] [--scale F]
               [--texture NAME=FILE.png[,...]]... [--colors NAME=H[,S[,L]]]... [--view-only]
@@ -167,7 +167,11 @@ rance-browser --recolor FILE.png OUT.rgba HUE[,SATURATION[,LIGHTNESS]]
   RQ MOD reads it and prints each error and note, what the model holds and the animation each moment
   of a fight plays; with the game found, it also draws the model through every frame of each
   animation, then in a fight with its shadow. The exit code is 3 when RQ MOD would refuse the file.
-  `--out` writes the same as JSON.
+  `--out` writes the same as JSON. With `--animations-for MODEL` (a game model's folder, `Kind/folder`
+  or a monster's model number: `gokiburi`, `100122`; it takes the game) the file is read as an
+  animations file for that model, as RQ MOD reads one for `rq.monster.model`'s `animations`: the game
+  model's bones it moves, each animation, what each moment of a fight plays, and the game model
+  drawn through every frame of each animation with the file's moves.
 - `--shot` draws one tab without a window and saves it: `cgs`, `flash`, `music`, `sounds`, `voices`,
   `3d`, `textures`, `pictures`, `dungeons` or `names`. In the Flash tab, `--select` also takes a file's name,
   `--frame` the frame to draw (from 1) and `--file` a file from disk. In the 3D tab, `--select` takes
@@ -194,7 +198,9 @@ rance-browser --recolor FILE.png OUT.rgba HUE[,SATURATION[,LIGHTNESS]]
   reader, then compares it with the game's own as the engine draws it: `DIR\roundtrip.json`, and the
   file and the drawings of each model that differs. `--from FROM` reads each model's file from
   `FROM\<Kind>\<folder>.glb` as another program wrote it again (Blender), compared by what such a
-  program keeps.
+  program keeps, and reads it as an animations file for the game model too, as RQ MOD reads one for
+  `rq.monster.model`'s `animations` (the game's mesh and bones with the file's animations): each of
+  the game's motions is compared with the file's animation of its name, every bone on every frame.
 - `--uv-map NAME OUT.png` saves the UV map of the texture NAME of the model `--select` names (a folder
   or `Kind/folder`), and `--save-texture NAME OUT.png` the game's picture (its first frame), without a
   window; each prints the picture's size.

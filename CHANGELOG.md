@@ -25,7 +25,11 @@ export's files kept whole through Blender.
   when RQ MOD would refuse the file; its lines "as a monster", "as a look" and "as the figure"
   (`monster`, `look` and `figure` in the JSON) say what each moment plays by default, or what is
   missing for a monster or the figure (a look needs no animation). With the game found it also
-  draws the model through every frame of each animation, then in a fight.
+  draws the model through every frame of each animation, then in a fight. **`--animations-for MODEL`**
+  (a game model's folder, `Kind/folder` or a monster's model number) reads the file as an animations
+  file for that game model, as RQ MOD 2.73.0 reads one for `rq.monster.model`'s `animations`: the
+  bones it moves of the game model's (`animations_for` in the JSON), what each moment plays, and the
+  game model drawn with the file's moves.
   **`--shot 3d --model FILE`** draws a model file: `--motion`
   takes one of its animations or a moment (`idle`, `attack`, `big_attack`, `damage`, `none`), `--base`
   the game monster beside it (`none`: alone) and `--model-scale` its size.
@@ -44,7 +48,11 @@ export's files kept whole through Blender.
   program keeps: meshes and bones by their names (two bones of one name by the bone each is under),
   triangles by their places, the posed skin instead of the binds, colours kept in bytes, and the
   normals and weights Blender makes again (on a triangle of no area; a weight under 1e-4 left out
-  and shared among the others).
+  and shared among the others). With `--from`, each file is also read as an animations file for the
+  game model, as RQ MOD 2.73.0 reads one for `rq.monster.model`'s `animations` (the game's own mesh
+  and bones with the file's animations, a bone found by the game's name), and each of the game's
+  motions compared with the file's animation of its name, every bone on every frame (`moves` in
+  `roundtrip.json`).
 - **The export keeps what Blender changes**, so a file Blender opens and exports again reads back
   as the game's model: each mesh's place in the game's draw order (`rq_order`, as Blender sorts
   meshes by name), the normal map also by its picture's name (`rq_normal_map`: Blender's importer

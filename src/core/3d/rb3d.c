@@ -12,6 +12,7 @@
 #include <cglm/cglm.h>
 
 #include "system4.h"
+#include "system4/aar.h"
 #include "system4/archive.h"
 #include "system4/cg.h"
 #include "system4/hashtable.h"
@@ -365,6 +366,53 @@ void rb3d_set_mod_model(const char *path, struct rq_glb *glb)
 struct rq_glb *RE_mod_model(const char *path)
 {
 	return mod_model_path && path && !strcmp(path, mod_model_path) ? mod_model_glb : NULL;
+}
+
+/* The engine's modloader_model.c too: a game model playing an animations file, here the one set
+ * for its path. */
+static char *mod_moves_path;
+static struct rq_glb *mod_moves_glb;
+
+void rb3d_set_mod_moves(const char *path, struct rq_glb *glb)
+{
+	free(mod_moves_path);
+	mod_moves_path = path && glb ? xstrdup(path) : NULL;
+	mod_moves_glb = path ? glb : NULL;
+}
+
+struct rq_glb *RE_mod_moves(const char *path)
+{
+	return mod_moves_path && path && !strcmp(path, mod_moves_path) ? mod_moves_glb : NULL;
+}
+
+void rb3d_moves_path(const char *path, char *out, size_t n)
+{
+	const char *base = strrchr(path, '\\');
+	if (base)
+		snprintf(out, n, "%.*s\\*1\\%s", (int)(base - path), path, base + 1);
+	else
+		snprintf(out, n, "*1\\%s", path);
+}
+
+struct rq_glb *rb3d_open_moves(struct aar_archive *red, const struct rb3d_model *m, const void *data, size_t size,
+                               const char *name, uint8_t *(*read)(void *ctx, const char *path, size_t *size),
+                               void *ctx, struct rq_glb_report *report, char *why, size_t n)
+{
+	const char *base = strrchr(m->path, '\\');
+	struct archive_data *d = red ? RE_get_aar_entry(&red->ar, m->path, base ? base + 1 : m->path, ".POL") : NULL;
+	struct pol *pol = d ? pol_parse(d->data, d->size) : NULL;
+	if (d)
+		archive_free_data(d);
+	if (!pol) {
+		snprintf(why, n, "the game model %s has no .POL that reads", m->folder);
+		return NULL;
+	}
+	int nb = 0;
+	struct rq_glb_bone *bones = rq_glb_pol_bones(pol, &nb);
+	struct rq_glb *glb = rq_glb_open_moves(data, size, name, read, ctx, bones, nb, report);
+	free(bones);
+	pol_free(pol);
+	return glb;
 }
 
 /* The engine's debug.c (left out): its JSON of a sprite and its debugger's hooks. */

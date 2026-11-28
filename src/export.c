@@ -16,7 +16,9 @@
  *       a model that differs kept as DIR\<Kind>\<folder>.glb, and a drawing that differs as
  *       <folder>-rest.png or <folder>-posed.png beside it (the game's, the file's, the pixels that
  *       differ in red); with --from FROM, the file read back is FROM\<Kind>\<folder>.glb, the
- *       export's as another program (Blender) wrote it again, compared loosely (rb3d_roundtrip)
+ *       export's as another program (Blender) wrote it again, compared loosely, and read as an
+ *       animations file for the game model too, each of its animations compared with the game's
+ *       motion of its name (rb3d_roundtrip)
  *   rance-browser --uv-map NAME OUT.png --select MODEL
  *   rance-browser --save-texture NAME OUT.png --select MODEL
  *

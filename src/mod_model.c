@@ -2,15 +2,19 @@
  * the copy of RQ MOD's reader of a mod's model (core/3d/rq_glb.c), as RQ MOD reads one at its Lua
  * call, for the 3D tab and --check-model.
  *
- *   rance-browser --check-model FILE [--game DIR] [--out FILE.json]
+ *   rance-browser --check-model FILE [--game DIR] [--animations-for MODEL] [--out FILE.json]
  *       the file's problems (errors: RQ MOD refuses it; notes: it loads with something left out),
  *       what it is, its animations and the one each moment of a fight plays by default; with the
  *       game's folder, also loaded by the 3D view, each animation played and drawn through all its
- *       frames, and drawn on a fight background with its shadow. Exit 0 when RQ MOD takes it, 3 when
- *       it refuses it, 1 when it could not be checked, 2 for a command line that does not make sense. */
+ *       frames, and drawn on a fight background with its shadow. --animations-for MODEL (a game
+ *       model's folder, Kind/folder, or a monster's model number) reads the file as an animations
+ *       file for that model, as RQ MOD reads one for rq.monster.model's animations: the model's own
+ *       mesh and bones with the file's animations, drawn so. Exit 0 when RQ MOD takes it, 3 when it
+ *       refuses it, 1 when it could not be checked, 2 for a command line that does not make sense. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "system4.h"
 #include "system4/file.h"
@@ -73,11 +77,20 @@ void mod_model_monster_line(const struct mod_model *m, int base, double scale, c
 		out[0] = 0;
 }
 
-int run_check_model(const char *dir, const char *file, const char *out_path)
+bool mod_model_open_moves(const char *path, struct aar_archive *red, const struct rb3d_model *game,
+                          struct mod_model *out, char *why, size_t n)
+{
+	(void)red;
+	(void)game;
+	return mod_model_open(path, out, why, n);
+}
+
+int run_check_model(const char *dir, const char *file, const char *out_path, const char *moves_for)
 {
 	(void)dir;
 	(void)file;
 	(void)out_path;
+	(void)moves_for;
 	fprintf(stderr, APP_EXE ": --check-model: this build has no 3D view\n");
 	return 1;
 }
@@ -131,19 +144,26 @@ static void add_problem(struct mod_model *m, bool error, const char *text)
 		m->nerrors++;
 }
 
-bool mod_model_open(const char *path, struct mod_model *out, char *why, size_t n)
+static bool open_model(const char *path, struct aar_archive *red, const struct rb3d_model *game,
+                       struct mod_model *out, char *why, size_t n)
 {
 	memset(out, 0, sizeof *out);
 	for (int k = 0; k < MOMENT_COUNT; k++)
 		out->moment[k] = -1;
 	out->walk = -1;
+	if (game) {
+		out->game_folder = xstrdup(game->folder);
+		out->game_path = xstrdup(game->path);
+	}
 	out->stamp = win_file_stamp(path);
 	if (!out->stamp) {
+		mod_model_free(out);
 		snprintf(why, n, "%s: no such file", path);
 		return false;
 	}
 	FILE *f = file_open_utf8(path, "rb");
 	if (!f) {
+		mod_model_free(out);
 		snprintf(why, n, "%s: the file does not open", path);
 		return false;
 	}
@@ -152,6 +172,7 @@ bool mod_model_open(const char *path, struct mod_model *out, char *why, size_t n
 		len = _ftelli64(f);
 	if (len < 0 || _fseeki64(f, 0, SEEK_SET)) {
 		fclose(f);
+		mod_model_free(out);
 		snprintf(why, n, "%s: the file does not read", path);
 		return false;
 	}
@@ -186,10 +207,21 @@ bool mod_model_open(const char *path, struct mod_model *out, char *why, size_t n
 	size_t cut = slash ? (size_t)(slash - path) : 0;
 	dir[cut] = 0;
 	struct rq_glb_report rep = { 0 };
-	out->glb = rq_glb_open(data, (size_t)len, out->name, read_beside, dir, &rep);
+	char no_pol[300] = "";
+	if (game)
+		out->glb = rb3d_open_moves(red, game, data, (size_t)len, out->name, read_beside, dir, &rep, no_pol,
+		                           sizeof no_pol);
+	else
+		out->glb = rq_glb_open(data, (size_t)len, out->name, read_beside, dir, &rep);
 	free(data);
 	free(dir);
-	if (out->glb)
+	if (no_pol[0]) {
+		rq_glb_report_free(&rep);
+		mod_model_free(out);
+		snprintf(why, n, "%s", no_pol);
+		return false;
+	}
+	if (out->glb && !game)
 		rq_glb_check_pictures(out->glb, &rep);   /* each picture decoded, as the game will at load */
 	for (int i = 0; i < rep.nproblems; i++)
 		add_problem(out, rep.problems[i].error, rep.problems[i].text);
@@ -205,6 +237,7 @@ bool mod_model_open(const char *path, struct mod_model *out, char *why, size_t n
 	out->materials = info.materials;
 	out->pictures = info.pictures;
 	out->walk_mesh = info.walk_mesh;
+	out->moved = info.moved;
 	for (int k = 0; k < 3; k++)
 		out->size[k] = info.max[k] - info.min[k];
 	out->nanims = rq_glb_animations(out->glb);
@@ -220,6 +253,17 @@ bool mod_model_open(const char *path, struct mod_model *out, char *why, size_t n
 		out->moment[k] = rq_glb_animation_for(out->glb, moments[k].game, &out->others[k]);
 	out->walk = rq_glb_animation_for(out->glb, "aruki", &out->walk_others);
 	return true;
+}
+
+bool mod_model_open(const char *path, struct mod_model *out, char *why, size_t n)
+{
+	return open_model(path, NULL, NULL, out, why, n);
+}
+
+bool mod_model_open_moves(const char *path, struct aar_archive *red, const struct rb3d_model *game,
+                          struct mod_model *out, char *why, size_t n)
+{
+	return open_model(path, red, game, out, why, n);
 }
 
 void mod_model_free(struct mod_model *m)
@@ -240,6 +284,8 @@ void mod_model_free(struct mod_model *m)
 	free(m->path);
 	free(m->name);
 	free(m->stem);
+	free(m->game_folder);
+	free(m->game_path);
 	memset(m, 0, sizeof *m);
 	for (int k = 0; k < MOMENT_COUNT; k++)
 		m->moment[k] = -1;
@@ -480,11 +526,13 @@ static const char *fight_background(const struct rb3d_list *l)
 	return k >= 0 ? l->m[k].path : NULL;
 }
 
-/* The drawing, with the game's archive: false with what failed in err (a fault of the reader, which
- * took a file the engine cannot draw), or with why the view could not run in skipped. */
+/* The drawing, with the game's archive (opened here unless an animations file's check opened it):
+ * false with what failed in err (a fault of the reader, which took a file the engine cannot draw), or
+ * with why the view could not run in skipped. An animations file is drawn on its game model, as
+ * RQ MOD loads the model with it. */
 static bool check_drawing(const char *dir, struct mod_model *m, cJSON *o, char *err, size_t n, char *skipped, size_t sn)
 {
-	if (!game_open(dir)) {
+	if (!m->game_path && !game_open(dir)) {
 		snprintf(skipped, sn, "the game in %.400s did not open: %.700s", dir, G.errors);
 		return true;
 	}
@@ -506,14 +554,22 @@ static bool check_drawing(const char *dir, struct mod_model *m, cJSON *o, char *
 	if (!v) {
 		snprintf(skipped, sn, "%s", why);
 	} else {
-		rb3d_set_mod_model(MOD_MODEL_PATH, m->glb);
+		char path[1200];
+		if (m->game_path) {
+			rb3d_moves_path(m->game_path, path, sizeof path);
+			rb3d_set_mod_moves(path, m->glb);
+		} else {
+			snprintf(path, sizeof path, "%s", MOD_MODEL_PATH);
+			rb3d_set_mod_model(path, m->glb);
+		}
 		uint64_t t0 = SDL_GetTicks64();
-		ok = rb3d_view_load(v, MOD_MODEL_PATH, err, n);
+		ok = rb3d_view_load(v, path, err, n);
 		if (ok) {
 			cJSON_AddNumberToObject(o, "load_ms", (double)(SDL_GetTicks64() - t0));
 			ok = draw_all(v, m, bg, o, err, n);
 		}
 		rb3d_set_mod_model(NULL, NULL);
+		rb3d_set_mod_moves(NULL, NULL);
 		rb3d_view_free(v);
 	}
 	SDL_GL_DeleteContext(gl);
@@ -533,6 +589,65 @@ static void print_facts(const struct mod_model *m)
 		printf("animations: none (a still model)\n");
 	for (int i = 0; i < m->nanims; i++)
 		printf("animation: %s, %d %s\n", m->anim_names[i], m->anim_frames[i], m->anim_frames[i] == 1 ? "frame" : "frames");
+}
+
+static void print_moves_facts(const struct mod_model *m)
+{
+	printf("%s: animations for the game model %s: it moves %d of its %d %s\n", m->name, m->game_folder, m->moved,
+	       m->bones, m->bones == 1 ? "bone" : "bones");
+	for (int i = 0; i < m->nanims; i++)
+		printf("animation: %s, %d %s\n", m->anim_names[i], m->anim_frames[i], m->anim_frames[i] == 1 ? "frame" : "frames");
+}
+
+/* "as the monster's animations: ..." lines: what each moment of a fight plays when rq.monster.model
+ * takes the file as a game model's animations without motions: the file's animation of the moment's
+ * name, else the game model's own motion. RQ MOD needs one moment at least. */
+static void print_moves_monster(const struct mod_model *m, cJSON *o)
+{
+	cJSON *mo = cJSON_AddObjectToObject(o, "monster");
+	int any = 0;
+	for (int k = 0; k < MOMENT_COUNT; k++) {
+		int a = m->moment[k];
+		if (a >= 0) {
+			any++;
+			cJSON_AddStringToObject(mo, moments[k].key, m->anim_names[a]);
+			printf("as the monster's animations: %s plays %s%s\n", moments[k].key, m->anim_names[a],
+			       m->others[k] ? " (more animations end in its name; the first is taken)" : "");
+		} else {
+			cJSON_AddNullToObject(mo, moments[k].key);
+			printf("as the monster's animations: %s plays the game model's own\n", moments[k].key);
+		}
+	}
+	cJSON_AddBoolToObject(mo, "ready", any > 0);
+	if (!any)
+		printf("as the monster's animations: no animation has a moment's name (taiki, kougeki, daikougeki or damage, "
+		       "or ending in _ and one of them): rq.monster.model takes the file only with motions\n");
+}
+
+/* The game model --animations-for names: its folder, Kind/folder, or a monster's model number (as the
+ * game's model table numbers it, 100122), whose folder of Chara (else Etc) the list gives; -1. */
+static int game_model(const struct rb3d_list *l, const char *name)
+{
+	char *end;
+	long no = strtol(name, &end, 10);
+	if (*name && !*end) {
+		const struct rb3d_entry *e = rb3d_list_entry(l, (int)no);
+		if (!e || !e->poly)
+			return -1;
+		int k = rb3d_list_find(l, RB3D_CHARA, e->poly);
+		return k >= 0 ? k : rb3d_list_find(l, RB3D_ETC, e->poly);
+	}
+	int kind = -1;
+	const char *folder = name, *sep = strpbrk(name, "/\\");
+	if (sep) {
+		for (int k = 0; k < RB3D_NKINDS; k++)
+			if (strlen(rb3d_kind_folders[k]) == (size_t)(sep - name) && !strncasecmp(name, rb3d_kind_folders[k], sep - name))
+				kind = k;
+		if (kind < 0)
+			return -1;
+		folder = sep + 1;
+	}
+	return rb3d_list_find(l, kind, folder);
 }
 
 /* "as a monster: ..." lines: the animation each moment plays by default, or what is missing. True when
@@ -620,11 +735,36 @@ static bool print_figure(const struct mod_model *m, cJSON *o)
 	return ready;
 }
 
-int run_check_model(const char *dir, const char *file, const char *out_path)
+int run_check_model(const char *dir, const char *file, const char *out_path, const char *moves_for)
 {
 	struct mod_model m;
 	char why[1200];
-	if (!mod_model_open(file, &m, why, sizeof why)) {
+	if (moves_for) {
+		/* the game model's skeleton is in the game's files */
+		static struct rb3d_list l;
+		if (!dir) {
+			fprintf(stderr, APP_EXE ": --animations-for takes the game (--game DIR): the model's bones are in its files\n");
+			return 1;
+		}
+		if (!game_open(dir)) {
+			fprintf(stderr, APP_EXE ": could not open the game in %s: %s\n", dir, G.errors);
+			return 1;
+		}
+		if (!G.h.red || !rb3d_list_read(G.h.red, G.dir, NULL, 0, &l)) {
+			fprintf(stderr, APP_EXE ": %s has no 3D models\n", G.title);
+			return 1;
+		}
+		int k = game_model(&l, moves_for);
+		if (k < 0) {
+			fprintf(stderr, APP_EXE ": %s has no 3D model %s (a folder, Kind/folder, or a monster's model number)\n",
+			        G.title, moves_for);
+			return 1;
+		}
+		if (!mod_model_open_moves(file, G.h.red, &l.m[k], &m, why, sizeof why)) {
+			fprintf(stderr, APP_EXE ": %s\n", why);
+			return 1;
+		}
+	} else if (!mod_model_open(file, &m, why, sizeof why)) {
 		fprintf(stderr, APP_EXE ": %s\n", why);
 		return 1;
 	}
@@ -661,10 +801,19 @@ int run_check_model(const char *dir, const char *file, const char *out_path)
 			cJSON_AddNumberToObject(a, "frames", m.anim_frames[i]);
 			cJSON_AddItemToArray(anims, a);
 		}
-		print_facts(&m);
-		print_monster(&m, root);
-		print_look(&m, root);
-		print_figure(&m, root);
+		if (m.game_folder) {
+			cJSON *af = cJSON_AddObjectToObject(root, "animations_for");
+			cJSON_AddStringToObject(af, "model", m.game_folder);
+			cJSON_AddNumberToObject(af, "bones", m.bones);
+			cJSON_AddNumberToObject(af, "moved", m.moved);
+			print_moves_facts(&m);
+			print_moves_monster(&m, root);
+		} else {
+			print_facts(&m);
+			print_monster(&m, root);
+			print_look(&m, root);
+			print_figure(&m, root);
+		}
 		cJSON *dj = cJSON_AddObjectToObject(root, "drawn");
 		if (!dir) {
 			cJSON_AddStringToObject(dj, "skipped", "no game folder");

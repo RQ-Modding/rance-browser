@@ -173,6 +173,28 @@ bool rb3d_view_has_beside(const struct rb3d_view *v);
 struct rq_glb;
 void rb3d_set_mod_model(const char *path, struct rq_glb *glb);
 
+/* A game model playing a mod's animations file (rq_glb_open_moves), as RQ MOD's engine plays one:
+ * rb3d_view_load(v, path) loads the game's model with the file's animations in the place of the
+ * game's motions of their names. path is the game model's path with RQ MOD's mark for a model of
+ * the mod's ("Data\\PolyData\\Chara\\*1\\gokiburi"). One at a time; NULL, NULL takes it away; glb
+ * stays the caller's, as for rb3d_set_mod_model. */
+void rb3d_set_mod_moves(const char *path, struct rq_glb *glb);
+
+/* A game model's path with RQ MOD's mark for one playing a mod's animations file, as
+ * rb3d_set_mod_moves takes it: "Data\\PolyData\\Chara\\gokiburi" gives
+ * "Data\\PolyData\\Chara\\*1\\gokiburi". */
+void rb3d_moves_path(const char *path, char *out, size_t n);
+
+/* A mod's animations file for the game model m, read as RQ MOD reads one for rq.monster.model's
+ * animations: rq_glb_open_moves on the skeleton of m's .POL, data, size, name, read and ctx as
+ * rq_glb_open takes them. NULL with the reason in why, and nothing in report, when m's .POL does not
+ * read; else the reader's answer, NULL when it refused the file (its problems in report). */
+struct rq_glb_report;
+struct rb3d_model;
+struct rq_glb *rb3d_open_moves(struct aar_archive *red, const struct rb3d_model *m, const void *data, size_t size,
+                               const char *name, uint8_t *(*read)(void *ctx, const char *path, size_t *size),
+                               void *ctx, struct rq_glb_report *report, char *why, size_t n);
+
 /* Plays a motion of the model's folder, by its MOT's name in the archive's bytes ("gokiburi_taiki"),
  * with its .txa if the folder has one; NULL or "" stops it: the model in its rest pose. It plays the
  * whole MOT, round and round, until rb3d_view_play sets the game's frames. */
@@ -374,8 +396,13 @@ bool rb3d_export_glb(struct rb3d_view *v, const struct rb3d_list *l, const struc
  * again (Blender's importer and exporter): its meshes matched by name and its triangles by their
  * places, its bones' binds left to the program (only the posed skin compared), its numbers within what
  * such a program's rounding moves (rb3d_roundtrip.c); the export still writes glb_path, for its report.
+ * Such a file is also read as an animations file for the game model (rq_glb_open_moves, as RQ MOD
+ * reads one for rq.monster.model's animations) and the game's model loaded with its animations,
+ * each compared with the game's motion of its name on every bone and frame (out's "moves"; its
+ * differences under "as an animations file: ").
  * False with a message in err when the model could not be taken through (the export or the reader
- * refused it, or the engine did not load it). Both views are left showing their models. */
+ * refused it, or the engine did not load it). Both views are left showing their models (with from,
+ * the view mod the game's model with the file's animations). */
 bool rb3d_roundtrip(struct rb3d_view *game, struct rb3d_view *mod, const struct rb3d_list *l,
                     const struct rb3d_model *m, const char *glb_path, const char *from, struct cJSON *out,
                     char *err, size_t n);

@@ -12,9 +12,10 @@
  *                 [--texture NAME=FILE.png[,...]]... [--colors NAME=H[,S[,L]]]... [--view-only]
  *                 [--model FILE.glb [--base N|none] [--model-scale F]]
  *                                            draw one tab offscreen and save it (the guides' pictures)
- *   rance-browser --check-model FILE [--game DIR] [--out FILE.json]
+ *   rance-browser --check-model FILE [--game DIR] [--animations-for MODEL] [--out FILE.json]
  *                                            a model file of a mod's own checked as RQ MOD reads it
- *                                            (exit 3 when RQ MOD refuses it), drawn with the game
+ *                                            (exit 3 when RQ MOD refuses it), drawn with the game;
+ *                                            --animations-for: an animations file for a game model
  *   rance-browser --export OUT.glb --select NAME [--texture NAME=FILE.png[,...]]... [--colors ...]...
  *   rance-browser --export DIR (--select NAME | --kind KIND | --all)
  *                                            3D models as glTF files, a folder's with export.json
@@ -84,6 +85,7 @@ static struct {
 	bool recolor;                         /* --recolor FILE.png OUT.rgba H,S,L: decode_in, decode_out */
 	double hue, saturation, lightness;
 	const char *check_model;   /* --check-model FILE: a model file of a mod's own checked */
+	const char *moves_for;     /* --animations-for MODEL: --check-model's file as a game model's animations */
 	const char *model;         /* --model FILE: --shot 3d's model file; or a .glb or .gltf given alone */
 	int base;                  /* --base: the model file's base (0: the Cockroach's, -1: none beside it) */
 	bool base_given;
@@ -103,10 +105,13 @@ static void usage(void)
 	printf(APP_NAME " " BROWSER_VERSION ": the files of AliceSoft's System 4 games.\n\n"
 	       "  " APP_EXE " [--game DIR] [--scale F] [FILE.aff|FILE.swf|FILE.glb|FILE.gltf]\n"
 	       "  " APP_EXE " --check [--game DIR] [--out FILE]\n"
-	       "  " APP_EXE " --check-model FILE [--game DIR] [--out FILE.json]\n"
+	       "  " APP_EXE " --check-model FILE [--game DIR] [--animations-for MODEL] [--out FILE.json]\n"
 	       "      a model file of a mod's own (.glb, .gltf) checked as RQ MOD reads it: its problems, what it\n"
 	       "      is and the animation each moment of a fight plays; with the game, also drawn through every\n"
 	       "      frame of each animation and in a fight (exit 3 when RQ MOD refuses it)\n"
+	       "      --animations-for MODEL: the file as an animations file for a game model (its folder,\n"
+	       "      Kind/folder or a monster's model number: gokiburi, 100122), as RQ MOD reads one for\n"
+	       "      rq.monster.model's animations, and drawn on that model (takes the game)\n"
 	       "  " APP_EXE " --shot TAB FILE.png [--game DIR] [--select N|NAME] [--grid] [--frame N] [--file PATH]\n"
 	       "            [--motion NAME] [--fight BG] [--fight-camera] [--walk] [--bones] [--size WxH] [--scale F]\n"
 	       "      TAB: cgs, flash, music, sounds, voices, 3d, textures, pictures, dungeons or names\n"
@@ -141,7 +146,8 @@ static void usage(void)
 	       "      model that differs as DIR\\Kind\\folder.glb\n"
 	       "      --from FROM: each model's file read from FROM\\Kind\\folder.glb, as another program wrote\n"
 	       "      the export's again (Blender), and compared by what such a program keeps: meshes by name,\n"
-	       "      triangles by their places, the posed skin instead of the binds\n"
+	       "      triangles by their places, the posed skin instead of the binds; and each read as an\n"
+	       "      animations file for the game model, its animations compared with the game's motions\n"
 	       "  " APP_EXE " --uv-map NAME OUT.png --select MODEL [--game DIR]\n"
 	       "  " APP_EXE " --save-texture NAME OUT.png --select MODEL [--game DIR]\n"
 	       "      the UV map of a model's texture NAME at its size, or the game's picture (its first frame)\n"
@@ -306,6 +312,8 @@ static void parse_args(int argc, char **argv)
 			A.decode_out = argv[++i];
 		} else if (!strcmp(a, "--check-model") && i + 1 < argc) {
 			A.check_model = argv[++i];
+		} else if (!strcmp(a, "--animations-for") && i + 1 < argc) {
+			A.moves_for = argv[++i];
 		} else if (!strcmp(a, "--model") && i + 1 < argc) {
 			A.model = argv[++i];
 		} else if (!strcmp(a, "--base") && i + 1 < argc) {
@@ -640,6 +648,7 @@ int main(int argc, char **argv)
 	if ((A.ntries && !(A.export_out || shot3d)) || (A.view_only && !shot3d) ||
 	    (A.tex_out && (A.shot_path || A.export_out || A.check)) || (A.decode_in && (A.shot_path || A.export_out || A.check || A.tex_out)) ||
 	    (A.check_model && (A.check || A.shot_path || A.export_out || A.roundtrip_out || A.tex_out || A.decode_in || A.model)) ||
+	    (A.moves_for && !A.check_model) ||
 	    ((A.base_given || A.model_scale) && !(A.model && shot3d)) || (A.model && A.shot_path && !shot3d) ||
 	    (A.model && shot3d && (A.select >= 0 || A.select_name)) || (A.model && (A.export_out || A.roundtrip_out || A.tex_out))) {
 		usage();
@@ -654,7 +663,7 @@ int main(int argc, char **argv)
 	if (!find_game(dir, sizeof dir)) {
 		/* a model file is checked without a game too: then not drawn */
 		if (A.check_model)
-			return run_check_model(NULL, A.check_model, A.out);
+			return run_check_model(NULL, A.check_model, A.out, A.moves_for);
 		if (A.check)
 			return run_check(dir[0] ? dir : "(none)", A.out);
 		if (A.shot_path || A.export_out || A.roundtrip_out || A.tex_out)
@@ -662,7 +671,7 @@ int main(int argc, char **argv)
 		return 1;
 	}
 	if (A.check_model)
-		return run_check_model(dir, A.check_model, A.out);
+		return run_check_model(dir, A.check_model, A.out, A.moves_for);
 	if (A.check)
 		return run_check(dir, A.out);
 	if (A.tex_out) {

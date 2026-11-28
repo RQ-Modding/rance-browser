@@ -201,6 +201,9 @@ rance-browser --recolor FILE.png OUT.rgba HUE[,SATURATION[,LIGHTNESS]]
   program keeps, and reads it as an animations file for the game model too, as RQ MOD reads one for
   `rq.monster.model`'s `animations` (the game's mesh and bones with the file's animations): each of
   the game's motions is compared with the file's animation of its name, every bone on every frame.
+  A room's walk mesh is compared too, each triangle's neighbours and the edges where the floor ends
+  by their places, with the game's own welded as RQ MOD welds it, and each room is read as a mod's
+  room, with RQ MOD's errors and notes (`walk` and `room` in `roundtrip.json`).
 - `--uv-map NAME OUT.png` saves the UV map of the texture NAME of the model `--select` names (a folder
   or `Kind/folder`), and `--save-texture NAME OUT.png` the game's picture (its first frame), without a
   window; each prints the picture's size.

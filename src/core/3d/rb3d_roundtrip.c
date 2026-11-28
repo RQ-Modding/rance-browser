@@ -931,6 +931,596 @@ static void compare_meshes_by_name(struct rt *r, const struct model *a, const st
 	free(taken);
 }
 
+/* ---- the walk mesh ---- */
+
+/* The reader's rules for a walk mesh (rq_glb.c's build_walk): a point within WALK_WELD of a point
+ * before it in the file is welded into it, then a triangle whose corners repeat, or of less area
+ * than WALK_NO_AREA, is left out. */
+#define WALK_WELD 0.001
+#define WALK_NO_AREA 1e-6
+/* two corners at one place: a weld moves a point by 1 mm at most, and a chain of points each within
+ * 1 mm of the next may weld another way in another program's order */
+#define WALK_NEAR 2e-3
+
+struct walk_cell {
+	int64_t k[3];
+	int first;             /* the first point kept in this cubic millimetre, -1: none */
+};
+
+static uint64_t walk_hash(const int64_t k[3])
+{
+	uint64_t h = (uint64_t)k[0] * 0x9E3779B97F4A7C15ull ^ (uint64_t)k[1] * 0xC2B2AE3D27D4EB4Full
+	             ^ (uint64_t)k[2] * 0x165667B19E3779F9ull;
+	return h ^ (h >> 31);
+}
+
+static struct walk_cell *walk_cell(struct walk_cell *cells, size_t cap, const int64_t k[3], bool add)
+{
+	for (size_t i = (size_t)walk_hash(k) & (cap - 1);; i = (i + 1) & (cap - 1)) {
+		struct walk_cell *c = &cells[i];
+		if (c->first < 0) {
+			if (!add)
+				return NULL;
+			memcpy(c->k, k, sizeof c->k);
+			return c;
+		}
+		if (c->k[0] == k[0] && c->k[1] == k[1] && c->k[2] == k[2])
+			return c;
+	}
+}
+
+/* The reader's weld (rq_glb.c's weld_points): map[i] is the first point before i within WALK_WELD
+ * of it that is its own, or i. The points welded into others. */
+static int walk_weld(const float (*pos)[3], int n, int *map)
+{
+	size_t cap = 16;
+	while (cap < (size_t)n * 2 + 16)
+		cap *= 2;
+	struct walk_cell *cells = xmalloc(cap * sizeof *cells);
+	for (size_t i = 0; i < cap; i++)
+		cells[i].first = -1;
+	int *next = xmalloc((n ? n : 1) * sizeof *next);
+	int joined = 0;
+	for (int i = 0; i < n; i++) {
+		const float *p = pos[i];
+		map[i] = i;
+		next[i] = -1;
+		int64_t k[3];
+		for (int a = 0; a < 3; a++)
+			k[a] = (int64_t)floor((double)p[a] / WALK_WELD);
+		int best = -1;
+		for (int dx = -1; dx <= 1; dx++) {
+			for (int dy = -1; dy <= 1; dy++) {
+				for (int dz = -1; dz <= 1; dz++) {
+					int64_t q[3] = { k[0] + dx, k[1] + dy, k[2] + dz };
+					struct walk_cell *c = walk_cell(cells, cap, q, false);
+					for (int s = c ? c->first : -1; s >= 0; s = next[s]) {
+						double d = 0;
+						for (int a = 0; a < 3; a++)
+							d += ((double)pos[s][a] - p[a]) * ((double)pos[s][a] - p[a]);
+						if (d <= WALK_WELD * WALK_WELD && (best < 0 || s < best))
+							best = s;
+					}
+				}
+			}
+		}
+		if (best >= 0) {
+			map[i] = best;
+			joined++;
+			continue;
+		}
+		struct walk_cell *c = walk_cell(cells, cap, k, true);
+		next[i] = c->first;
+		c->first = i;
+	}
+	free(next);
+	free(cells);
+	return joined;
+}
+
+static double walk_area(const float *a, const float *b, const float *c)
+{
+	double e1[3], e2[3];
+	for (int k = 0; k < 3; k++) {
+		e1[k] = (double)b[k] - a[k];
+		e2[k] = (double)c[k] - a[k];
+	}
+	double n0 = e1[1] * e2[2] - e1[2] * e2[1], n1 = e1[2] * e2[0] - e1[0] * e2[2], n2 = e1[0] * e2[1] - e1[1] * e2[0];
+	return sqrt(n0 * n0 + n1 * n1 + n2 * n2) / 2;
+}
+
+static void sort3(uint32_t t[3])
+{
+	uint32_t s;
+	if (t[0] > t[1]) { s = t[0]; t[0] = t[1]; t[1] = s; }
+	if (t[1] > t[2]) { s = t[1]; t[1] = t[2]; t[2] = s; }
+	if (t[0] > t[1]) { s = t[0]; t[0] = t[1]; t[1] = s; }
+}
+
+/* The game's walk mesh as the file should bring it: the export's rules on the game's .POL meshes
+ * named "collision", in their order (a triangle with an index past its list, a number that is not
+ * one or two corners at one place left out; each place one point, in the order the triangles name
+ * them), then the reader's (the weld, the triangles of no area). orig[t]: the game's triangle (its
+ * number in the engine's collider, which takes the first mesh alone) that triangle t is, or -1;
+ * key[t]: its three points sorted, which triangles at one place share. */
+struct walk_expect {
+	struct pol_mesh mesh;
+	int *orig;
+	uint32_t (*key)[3];
+	int meshes, export_dropped, joined, dropped;
+};
+
+struct walk_place_slot {
+	float p[3];
+	int id;                /* -1: empty */
+};
+
+static int walk_point(struct walk_place_slot *slots, uint32_t mask, float (*pos)[3], int *np, const float p[3])
+{
+	uint32_t h = 2166136261u;
+	const uint8_t *b = (const uint8_t *)p;
+	for (size_t i = 0; i < 3 * sizeof(float); i++)
+		h = (h ^ b[i]) * 16777619u;
+	for (h &= mask; slots[h].id >= 0; h = (h + 1) & mask) {
+		if (!memcmp(slots[h].p, p, 3 * sizeof(float)))
+			return slots[h].id;
+	}
+	memcpy(slots[h].p, p, 3 * sizeof(float));
+	memcpy(pos[*np], p, 3 * sizeof(float));
+	return slots[h].id = (*np)++;
+}
+
+static bool expect_walk(const struct pol *pol, struct walk_expect *w)
+{
+	memset(w, 0, sizeof *w);
+	int nt = 0;
+	for (uint32_t i = 0; i < pol->nr_meshes; i++) {
+		if (pol->meshes[i] && !strcmp(pol->meshes[i]->name, "collision")) {
+			nt += (int)pol->meshes[i]->nr_triangles;
+			w->meshes++;
+		}
+	}
+	if (!w->meshes)
+		return false;
+	float (*pos)[3] = xmalloc(((size_t)nt * 3 + 1) * sizeof *pos);
+	uint32_t (*tc)[3] = xmalloc(((size_t)nt + 1) * sizeof *tc);
+	int *torig = xmalloc(((size_t)nt + 1) * sizeof *torig);
+	uint32_t cap = 16;
+	while (cap < (uint32_t)nt * 6 + 16)
+		cap *= 2;
+	struct walk_place_slot *slots = xmalloc(cap * sizeof *slots);
+	for (uint32_t i = 0; i < cap; i++)
+		slots[i].id = -1;
+	int np = 0, nk = 0;
+	bool first = true;
+	for (uint32_t i = 0; i < pol->nr_meshes; i++) {
+		const struct pol_mesh *m = pol->meshes[i];
+		if (!m || strcmp(m->name, "collision"))
+			continue;
+		for (uint32_t t = 0; t < m->nr_triangles; t++) {
+			const struct pol_triangle *tr = &m->triangles[t];
+			float p[3][3];
+			bool bad = false;
+			for (int c = 0; c < 3 && !bad; c++) {
+				if (tr->vert_index[c] >= m->nr_vertices) {
+					bad = true;
+					break;
+				}
+				for (int a = 0; a < 3; a++) {
+					float f = m->vertices[tr->vert_index[c]].pos[a];
+					p[c][a] = f == 0.f ? 0.f : f;   /* -0 as 0, as the export takes it */
+					bad |= !isfinite(f);
+				}
+			}
+			if (bad || !memcmp(p[0], p[1], sizeof p[0]) || !memcmp(p[1], p[2], sizeof p[0])
+			    || !memcmp(p[0], p[2], sizeof p[0])) {
+				w->export_dropped++;
+				continue;
+			}
+			for (int c = 0; c < 3; c++)
+				tc[nk][c] = (uint32_t)walk_point(slots, cap - 1, pos, &np, p[c]);
+			torig[nk++] = first ? (int)t : -1;
+		}
+		first = false;
+	}
+	free(slots);
+	int *map = xmalloc(((size_t)np + 1) * sizeof *map);
+	w->joined = walk_weld((const float (*)[3])pos, np, map);
+	int *to = xmalloc(((size_t)np + 1) * sizeof *to);
+	for (int i = 0; i < np; i++)
+		to[i] = -1;
+	w->mesh.name = "collision";
+	w->mesh.triangles = xcalloc((size_t)nk + 1, sizeof *w->mesh.triangles);
+	w->mesh.vertices = xcalloc((size_t)np + 1, sizeof *w->mesh.vertices);
+	w->orig = xmalloc(((size_t)nk + 1) * sizeof *w->orig);
+	w->key = xmalloc(((size_t)nk + 1) * sizeof *w->key);
+	int ne = 0, nv = 0;
+	for (int t = 0; t < nk; t++) {
+		uint32_t c[3];
+		for (int k = 0; k < 3; k++)
+			c[k] = (uint32_t)map[tc[t][k]];
+		if (c[0] == c[1] || c[1] == c[2] || c[0] == c[2] || !(walk_area(pos[c[0]], pos[c[1]], pos[c[2]]) >= WALK_NO_AREA)) {
+			w->dropped++;
+			continue;
+		}
+		for (int k = 0; k < 3; k++) {
+			if (to[c[k]] < 0) {
+				to[c[k]] = nv;
+				memcpy(w->mesh.vertices[nv++].pos, pos[c[k]], sizeof w->mesh.vertices[0].pos);
+			}
+			w->mesh.triangles[ne].vert_index[k] = (uint32_t)to[c[k]];
+			w->key[ne][k] = (uint32_t)to[c[k]];
+		}
+		sort3(w->key[ne]);
+		w->orig[ne++] = torig[t];
+	}
+	w->mesh.nr_vertices = (uint32_t)nv;
+	w->mesh.nr_triangles = (uint32_t)ne;
+	free(pos);
+	free(tc);
+	free(torig);
+	free(map);
+	free(to);
+	return true;
+}
+
+static void expect_free(struct walk_expect *w)
+{
+	free(w->mesh.vertices);
+	free(w->mesh.triangles);
+	free(w->orig);
+	free(w->key);
+}
+
+/* A walk triangle's place for the messages, in Blender's terms (X east, Y north) with its cell. */
+static const char *walk_where(const float c[3][3], char *buf, size_t n)
+{
+	double x = ((double)c[0][0] + c[1][0] + c[2][0]) / 3, y = -((double)c[0][2] + c[1][2] + c[2][2]) / 3;
+	snprintf(buf, n, "the walk triangle at X %.2f, Y %.2f (cell %d,%d)", x, y, (int)floor(x / 4), (int)floor(y / 4));
+	return buf;
+}
+
+static bool walk_near(const float a[3], const float b[3])
+{
+	return fabsf(a[0] - b[0]) <= WALK_NEAR && fabsf(a[1] - b[1]) <= WALK_NEAR && fabsf(a[2] - b[2]) <= WALK_NEAR;
+}
+
+/* 1: b's corners are at a's, from some corner on; -1: the other way round; 0: elsewhere. */
+static int walk_same_place(const float a[3][3], const float b[3][3])
+{
+	for (int k = 0; k < 3; k++) {
+		if (walk_near(a[0], b[k]) && walk_near(a[1], b[(k + 1) % 3]) && walk_near(a[2], b[(k + 2) % 3]))
+			return 1;
+	}
+	for (int k = 0; k < 3; k++) {
+		if (walk_near(a[0], b[k]) && walk_near(a[1], b[(k + 2) % 3]) && walk_near(a[2], b[(k + 1) % 3]))
+			return -1;
+	}
+	return 0;
+}
+
+struct walk_order {
+	double x;
+	int i;
+};
+
+static int walk_order_cmp(const void *p, const void *q)
+{
+	const struct walk_order *a = p, *b = q;
+	if (a->x != b->x)
+		return a->x < b->x ? -1 : 1;
+	return a->i - b->i;
+}
+
+/* The first of ord (sorted by x) at x or past it. */
+static int walk_from(const struct walk_order *ord, int n, double x)
+{
+	int lo = 0, hi = n;
+	while (lo < hi) {
+		int mid = (lo + hi) / 2;
+		if (ord[mid].x < x)
+			lo = mid + 1;
+		else
+			hi = mid;
+	}
+	return lo;
+}
+
+/* Triangle t's neighbours in collider c by their places (key of the expected triangle each is at:
+ * to_e maps c's numbers to the expected's, NULL when c is the expected), sorted: a neighbour at no
+ * expected place is { -2, ... }, none { -1, ... }. The links. */
+static int walk_links(struct collider *c, int t, const int *to_e, const uint32_t (*key)[3], uint32_t out[3][3])
+{
+	int nb[3], links = 0;
+	collider_neighbors(c, t, nb);
+	for (int i = 0; i < 3; i++) {
+		int e = nb[i] < 0 ? -1 : to_e ? to_e[nb[i]] : nb[i];
+		if (nb[i] < 0) {
+			out[i][0] = out[i][1] = out[i][2] = UINT32_MAX;
+			continue;
+		}
+		links++;
+		if (e < 0)
+			out[i][0] = out[i][1] = out[i][2] = UINT32_MAX - 1;
+		else
+			memcpy(out[i], key[e], sizeof out[i]);
+	}
+	for (int i = 0; i < 2; i++) {
+		for (int j = 0; j < 2 - i; j++) {
+			if (memcmp(out[j], out[j + 1], sizeof out[j]) > 0) {
+				uint32_t s[3];
+				memcpy(s, out[j], sizeof s);
+				memcpy(out[j], out[j + 1], sizeof s);
+				memcpy(out[j + 1], s, sizeof s);
+			}
+		}
+	}
+	return links;
+}
+
+/* The links in a and not in b (each sorted, as walk_links gives them; none left out). */
+static int walk_links_not_in(const uint32_t a[3][3], const uint32_t b[3][3])
+{
+	bool used[3] = { false };
+	int n = 0;
+	for (int i = 0; i < 3; i++) {
+		if (a[i][0] == UINT32_MAX)
+			continue;
+		bool found = false;
+		for (int j = 0; j < 3 && !found; j++) {
+			if (!used[j] && !memcmp(a[i], b[j], sizeof a[i]))
+				used[j] = found = true;
+		}
+		n += !found;
+	}
+	return n;
+}
+
+/* The boundary edges of ce and cb matched by place in x and z, either way round: the ones of each
+ * at no place of the other's counted (and the first few named). */
+static void compare_walk_edges(struct rt *r, struct collider *ce, struct collider *cb)
+{
+	int ne = (int)ce->nr_edges, nb = (int)cb->nr_edges;
+	float (*es)[4] = xmalloc(((size_t)ne + 1) * sizeof *es);
+	struct walk_order *ord = xmalloc(((size_t)ne + 1) * sizeof *ord);
+	bool *taken = xcalloc((size_t)ne + 1, sizeof *taken);
+	for (int i = 0; i < ne; i++) {
+		collider_edge(ce, i, es[i]);
+		ord[i] = (struct walk_order){ ((double)es[i][0] + es[i][2]) / 2, i };
+	}
+	qsort(ord, ne, sizeof *ord, walk_order_cmp);
+	for (int i = 0; i < nb; i++) {
+		float s[4];
+		collider_edge(cb, i, s);
+		double x = ((double)s[0] + s[2]) / 2;
+		int found = -1;
+		for (int k = walk_from(ord, ne, x - WALK_NEAR * 1.5); k < ne && ord[k].x <= x + WALK_NEAR * 1.5; k++) {
+			const float *e = es[ord[k].i];
+			if (taken[ord[k].i])
+				continue;
+			bool same = fabsf(e[0] - s[0]) <= WALK_NEAR && fabsf(e[1] - s[1]) <= WALK_NEAR
+			            && fabsf(e[2] - s[2]) <= WALK_NEAR && fabsf(e[3] - s[3]) <= WALK_NEAR;
+			bool back = fabsf(e[0] - s[2]) <= WALK_NEAR && fabsf(e[1] - s[3]) <= WALK_NEAR
+			            && fabsf(e[2] - s[0]) <= WALK_NEAR && fabsf(e[3] - s[1]) <= WALK_NEAR;
+			if (same || back) {
+				found = ord[k].i;
+				break;
+			}
+		}
+		if (found >= 0)
+			taken[found] = true;
+		else
+			diff(r, "walk mesh edges at no place of the game's", "the file's walk mesh ends at the edge from X %.2f, Y %.2f "
+			     "to X %.2f, Y %.2f (cell %d,%d), where the game's does not", s[0], -s[1], s[2], -s[3],
+			     (int)floor(x / 4), (int)floor(-((double)s[1] + s[3]) / 2 / 4));
+	}
+	for (int i = 0; i < ne; i++) {
+		if (!taken[i])
+			diff(r, "walk mesh edges the file lacks", "the game's walk mesh ends at the edge from X %.2f, Y %.2f to "
+			     "X %.2f, Y %.2f (cell %d,%d), where the file's does not", es[i][0], -es[i][1], es[i][2], -es[i][3],
+			     (int)floor(((double)es[i][0] + es[i][2]) / 2 / 4), (int)floor(-((double)es[i][1] + es[i][3]) / 2 / 4));
+	}
+	free(es);
+	free(ord);
+	free(taken);
+}
+
+/* The walk mesh, which the engine's collider takes (the party's floor, its paths and its walls):
+ * the file's triangles matched with the expected's (struct walk_expect) by their places, wherever
+ * the file's list puts them and from whichever corner; each one's neighbours, by their places, and
+ * the edges where the floor ends, the same. The links the reader's weld makes or loses against the
+ * game's own (points the game keeps apart within 1 mm, which it does not link across; triangles of
+ * no area) are counted, not differences: the reader is made so. out gets "walk". */
+static void compare_walk(struct rt *r, struct rb3d_view *game, const struct rb3d_model *m, struct collider *ca,
+                         struct collider *cb, const struct rq_glb_info *info, cJSON *out)
+{
+	struct archive *aar = rb3d_view_plugin(game)->aar;
+	const char *base = strrchr(m->path, '\\');
+	struct archive_data *f = RE_get_aar_entry(aar, m->path, base ? base + 1 : m->path, ".POL");
+	struct pol *pol = f ? pol_parse(f->data, f->size) : NULL;
+	if (f)
+		archive_free_data(f);
+	if (!pol) {
+		diff(r, "game models whose .POL does not read", "%s.POL does not read", m->path);
+		return;
+	}
+	struct walk_expect w;
+	if (!expect_walk(pol, &w)) {
+		pol_free(pol);
+		return;
+	}
+	pol_free(pol);
+	r->walk_left_out = w.export_dropped;
+	struct collider *ce = collider_create(&w.mesh);
+	int ne = (int)ce->nr_triangles, nb = (int)cb->nr_triangles, na = (int)ca->nr_triangles;
+	cJSON *o = cJSON_AddObjectToObject(out, "walk");
+	cJSON_AddNumberToObject(o, "game_meshes", w.meshes);
+	cJSON_AddNumberToObject(o, "game_triangles", na);
+	cJSON_AddNumberToObject(o, "left_out_by_the_export", w.export_dropped);
+	cJSON_AddNumberToObject(o, "expected_points_welded", w.joined);
+	cJSON_AddNumberToObject(o, "expected_triangles_dropped", w.dropped);
+	cJSON_AddNumberToObject(o, "expected_triangles", ne);
+	cJSON_AddNumberToObject(o, "file_points_welded", info->walk_joined);
+	cJSON_AddNumberToObject(o, "file_triangles_dropped", info->walk_dropped);
+	cJSON_AddNumberToObject(o, "file_triangles", nb);
+	if (ne != nb)
+		diff(r, "walk meshes of another size", "the game's walk mesh, welded and its triangles of no area left out as the "
+		     "reader does, has %d triangles, the file's %d", ne, nb);
+
+	/* the file's triangles at the expected's places: the same number first (an export read back keeps
+	 * the order, and Blender mostly does), else the first at that place */
+	float (*ec)[3][3] = xmalloc(((size_t)ne + 1) * sizeof *ec);
+	struct walk_order *ord = xmalloc(((size_t)ne + 1) * sizeof *ord);
+	bool *taken = xcalloc((size_t)ne + 1, sizeof *taken);
+	for (int e = 0; e < ne; e++) {
+		collider_corners(ce, e, ec[e]);
+		ord[e] = (struct walk_order){ ((double)ec[e][0][0] + ec[e][1][0] + ec[e][2][0]) / 3, e };
+	}
+	qsort(ord, ne, sizeof *ord, walk_order_cmp);
+	int *to_e = xmalloc(((size_t)nb + 1) * sizeof *to_e);
+	int moved = 0;
+	char pa[200], pb[200];
+	for (int b = 0; b < nb; b++) {
+		float c[3][3];
+		collider_corners(cb, b, c);
+		to_e[b] = -1;
+		if (b < ne && !taken[b] && walk_same_place(ec[b], c) == 1) {
+			to_e[b] = b;
+			taken[b] = true;
+			continue;
+		}
+		double x = ((double)c[0][0] + c[1][0] + c[2][0]) / 3;
+		int turned = -1;
+		for (int k = walk_from(ord, ne, x - WALK_NEAR * 1.5); k < ne && ord[k].x <= x + WALK_NEAR * 1.5; k++) {
+			int e = ord[k].i;
+			if (taken[e])
+				continue;
+			int s = walk_same_place(ec[e], c);
+			if (s == 1) {
+				to_e[b] = e;
+				break;
+			}
+			if (s < 0 && turned < 0)
+				turned = e;
+		}
+		if (to_e[b] < 0 && turned >= 0) {
+			to_e[b] = turned;
+			diff(r, "walk triangles turned over", "%s faces down in the file: the party cannot walk on it",
+			     walk_where(c, pa, sizeof pa));
+		}
+		if (to_e[b] < 0) {
+			diff(r, "walk triangles at no place of the game's", "the file's %s is at no place of the game's",
+			     walk_where(c, pa, sizeof pa) + 4);
+			continue;
+		}
+		taken[to_e[b]] = true;
+		moved++;
+	}
+	for (int e = 0; e < ne; e++) {
+		if (!taken[e])
+			diff(r, "walk triangles the file lacks", "the game's %s is not in the file", walk_where(ec[e], pa, sizeof pa) + 4);
+	}
+	cJSON_AddNumberToObject(o, "moved", moved);
+
+	/* each one's neighbours, by their places */
+	int links = 0;
+	for (int b = 0; b < nb; b++) {
+		if (to_e[b] < 0)
+			continue;
+		uint32_t lb[3][3], le[3][3];
+		int nlb = walk_links(cb, b, to_e, (const uint32_t (*)[3])w.key, lb);
+		int nle = walk_links(ce, to_e[b], NULL, (const uint32_t (*)[3])w.key, le);
+		links += nlb;
+		if (memcmp(lb, le, sizeof lb))
+			diff(r, "walk triangles with other neighbours", "%s has %d neighbours in the game's walk mesh, welded as the "
+			     "reader welds it, and %d in the file's, %d of them elsewhere", walk_where(ec[to_e[b]], pa, sizeof pa), nle,
+			     nlb, walk_links_not_in((const uint32_t (*)[3])lb, (const uint32_t (*)[3])le));
+	}
+	cJSON_AddNumberToObject(o, "links", links / 2);
+	compare_walk_edges(r, ce, cb);
+	cJSON_AddNumberToObject(o, "edges", cb->nr_edges);
+
+	/* what the reader's weld changes against the game's own collider, by places */
+	int *a_to_e = xmalloc(((size_t)na + 1) * sizeof *a_to_e);
+	for (int a = 0; a < na; a++)
+		a_to_e[a] = -1;
+	for (int e = 0; e < ne; e++) {
+		if (w.orig[e] >= 0 && w.orig[e] < na)
+			a_to_e[w.orig[e]] = e;
+	}
+	int made = 0, lost = 0, game_links = 0;
+	cJSON *weld = cJSON_AddObjectToObject(o, "weld");
+	cJSON *first = cJSON_CreateArray();
+	for (int a = 0; a < na; a++) {
+		uint32_t la[3][3];
+		int nla = walk_links(ca, a, a_to_e, (const uint32_t (*)[3])w.key, la);
+		game_links += nla;
+		float c[3][3];
+		collider_corners(ca, a, c);
+		if (a_to_e[a] < 0) {
+			lost += nla;
+			if (nla && cJSON_GetArraySize(first) < MAX_SHOWN * 2) {
+				char line[400];
+				snprintf(line, sizeof line, "%s, of no area once welded, is left out with its %d links",
+				         walk_where(c, pa, sizeof pa), nla);
+				cJSON_AddItemToArray(first, cJSON_CreateString(line));
+			}
+			continue;
+		}
+		uint32_t le[3][3];
+		walk_links(ce, a_to_e[a], NULL, (const uint32_t (*)[3])w.key, le);
+		int lost_here = walk_links_not_in((const uint32_t (*)[3])la, (const uint32_t (*)[3])le);
+		int made_here = walk_links_not_in((const uint32_t (*)[3])le, (const uint32_t (*)[3])la);
+		lost += lost_here;
+		made += made_here;
+		if ((lost_here || made_here) && cJSON_GetArraySize(first) < MAX_SHOWN * 2) {
+			char line[400];
+			snprintf(line, sizeof line, "%s: %d links made, %d lost", walk_where(c, pb, sizeof pb), made_here, lost_here);
+			cJSON_AddItemToArray(first, cJSON_CreateString(line));
+		}
+	}
+	cJSON_AddNumberToObject(o, "game_links", game_links / 2);
+	cJSON_AddNumberToObject(weld, "links_made", made / 2);
+	cJSON_AddNumberToObject(weld, "links_lost", lost / 2);
+	cJSON_AddItemToObject(weld, "first", first);
+	free(a_to_e);
+	free(to_e);
+	free(ec);
+	free(ord);
+	free(taken);
+	collider_free(ce);
+	expect_free(&w);
+}
+
+/* A game room read as a mod's room (rq_glb_open_room): taken or refused by the rules a mod's room
+ * keeps, with its walk mesh and its floor cells. The game's markers are its code's, so a room's
+ * own check (rq_glb_room_check) is not made. out gets "room". */
+static void room_verdict(const uint8_t *data, size_t size, const char *name, cJSON *out)
+{
+	struct rq_glb_report report = { 0 };
+	struct rq_glb *glb = rq_glb_open_room(data, size, name, NULL, NULL, &report);
+	cJSON *o = cJSON_AddObjectToObject(out, "room");
+	cJSON_AddBoolToObject(o, "taken", glb != NULL);
+	cJSON_AddNumberToObject(o, "errors", report.nerrors);
+	cJSON *errs = cJSON_AddArrayToObject(o, "first");
+	cJSON *notes = cJSON_AddArrayToObject(o, "notes");
+	for (int i = 0; i < report.nproblems; i++) {
+		if (report.problems[i].error && cJSON_GetArraySize(errs) < MAX_SHOWN * 2)
+			cJSON_AddItemToArray(errs, cJSON_CreateString(report.problems[i].text));
+		else if (!report.problems[i].error)
+			cJSON_AddItemToArray(notes, cJSON_CreateString(report.problems[i].text));
+	}
+	if (glb) {
+		struct rq_glb_info info;
+		rq_glb_info(glb, &info);
+		cJSON_AddNumberToObject(o, "floor", info.floor);
+		cJSON_AddNumberToObject(o, "walk_triangles", info.walk_triangles);
+		cJSON_AddNumberToObject(o, "walk_points", info.walk_points);
+		rq_glb_free(glb);
+	}
+	rq_glb_report_free(&report);
+}
+
 static void compare_models(struct rt *r, const struct model *a, const struct model *b, int **to_a_out)
 {
 	int *to_a = map_bones(r, a, b);
@@ -950,14 +1540,10 @@ static void compare_models(struct rt *r, const struct model *a, const struct mod
 	if (a->has_transparent_mesh != b->has_transparent_mesh)
 		diff(r, "models blended in one and not the other", "the game's model has%s a blended mesh, the file's%s",
 		     a->has_transparent_mesh ? "" : " no", b->has_transparent_mesh ? "" : " no");
+	/* the walk meshes themselves: compare_walk */
 	if (!a->collider != !b->collider)
 		diff(r, "walk meshes in one and not the other", "the game's model %s, the file's %s",
 		     a->collider ? "has one" : "has none", b->collider ? "has one" : "has none");
-	else if (a->collider && a->collider->nr_triangles < b->collider->nr_triangles)
-		diff(r, "walk meshes of another size", "the game's walk mesh has %u triangles, the file's %u",
-		     a->collider->nr_triangles, b->collider->nr_triangles);
-	else if (a->collider)   /* fewer: the export's, which the whole's count checks */
-		r->walk_left_out = (int)(a->collider->nr_triangles - b->collider->nr_triangles);
 	double worst = 0;
 	for (int s = 0; s < 2; s++) {
 		for (int k = 0; k < 3; k++)
@@ -1383,6 +1969,8 @@ bool rb3d_roundtrip(struct rb3d_view *game, struct rb3d_view *mod, const struct 
 	snprintf(name, sizeof name, "%s/%s.glb", rb3d_kind_folders[m->kind], m->folder);
 	struct rq_glb_report report = { 0 };
 	struct rq_glb *glb = rq_glb_open(data, size, name, NULL, NULL, &report);
+	if (m->kind == RB3D_MAP)
+		room_verdict(data, size, name, out);
 	free(data);
 	cJSON_AddNumberToObject(out, "bytes", (double)size);
 	cJSON *said = cJSON_AddArrayToObject(out, "reader");
@@ -1426,6 +2014,10 @@ bool rb3d_roundtrip(struct rb3d_view *game, struct rb3d_view *mod, const struct 
 	r.keep = keep;
 	int *to_a = NULL;
 	compare_models(&r, ia->model, ib->model, &to_a);
+	struct rq_glb_info info;
+	rq_glb_info(glb, &info);
+	if (ia->model->collider && ib->model->collider)
+		compare_walk(&r, game, m, ia->model->collider, ib->model->collider, &info, out);
 	compare_motions(&r, game, mod, m, rep, to_a);
 	compare_drawings(&r, game, mod, m, rep, out);
 	free(to_a);

@@ -53,6 +53,11 @@ export's files kept whole through Blender.
   and bones with the file's animations, a bone found by the game's name), and each of the game's
   motions compared with the file's animation of its name, every bone on every frame (`moves` in
   `roundtrip.json`).
+  For a room, both read its walk mesh as RQ MOD 2.74.0 does (its points closer than a millimetre
+  welded, its triangles of no area left out) and compare it with the game's own welded so: each
+  triangle's neighbours and the edges where the floor ends, by their places, and the links the weld
+  makes and loses against the game's (`walk`); and each room is read as a mod's room, taken or
+  refused with RQ MOD's errors and notes, with its floor cells (`room`).
 - **The export keeps what Blender changes**, so a file Blender opens and exports again reads back
   as the game's model: each mesh's place in the game's draw order (`rq_order`, as Blender sorts
   meshes by name), the normal map also by its picture's name (`rq_normal_map`: Blender's importer

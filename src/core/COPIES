@@ -31,6 +31,9 @@ same src/core/3d/rq_textures.c src/3d/rq_textures.c
 same src/core/3d/rq_textures.h src/3d/rq_textures.h
 same src/core/3d/rq_glb.c src/3d/rq_glb.c
 same src/core/3d/rq_glb.h src/3d/rq_glb.h
+# A room built from a layout of cells (rq.dungeon.room's layout), not read by the browser yet
+skip src/3d/rq_layout.c
+skip src/3d/rq_layout.h
 same src/core/3d/s3de.c src/3d/s3de.c
 skip src/3d/debug.c
 skip src/3d/save.c

@@ -527,7 +527,8 @@ void rb3d_layout_game_drop(struct rq_layout_game *g);
 void rb3d_layout_mod_folder(const char *dir);
 const char *rb3d_layout_mod_folder_now(void);
 /* The mod's folder a file is in: the nearest folder above it holding a mod.json (dir), and the
- * file's path from it with "/" (rel, may be NULL). False when none holds one. */
+ * file's path from it with "/" (rel, may be NULL); for a relative path whose folders hold none, the
+ * current folder when it holds one ("."). False when none holds one. */
 bool rb3d_mod_folder_of(const char *file, char *dir, size_t n, char *rel, size_t rn);
 /* A game room's floor cells (folder: its folder in the archive, "Data\\PolyData\\Map\\mapE_news01"):
  * cells[x + RB3D_ROOM_CELLS * z] 1 where its walk mesh (the model's mesh "collision", as the engine

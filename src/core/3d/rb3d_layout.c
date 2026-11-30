@@ -138,6 +138,19 @@ bool rb3d_mod_folder_of(const char *file, char *dir, size_t n, char *rel, size_t
 			return true;
 		}
 	}
+	/* a relative path from the mod's folder itself ("rooms/hall.json" with the mod's folder current) */
+	bool relative = file[0] && file[0] != '/' && file[0] != '\\' && !(file[1] == ':');
+	if (relative && file_there("mod.json")) {
+		snprintf(dir, n, ".");
+		if (rel) {
+			snprintf(rel, rn, "%s", file[0] == '.' && (file[1] == '/' || file[1] == '\\') ? file + 2 : file);
+			for (char *p = rel; *p; p++) {
+				if (*p == '\\')
+					*p = '/';
+			}
+		}
+		return true;
+	}
 	return false;
 }
 

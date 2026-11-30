@@ -165,9 +165,9 @@ so, and the export's files kept whole through Blender.
   converter's copy also gives whether a picture of a file has alpha (`rq_glb_picture_alpha`). A
   layout on one of the 13 builds as before, byte for byte.
 - **A layout on a skin file of its mod's**: the 3D tab finds the layout's mod by the `mod.json` in a
-  folder above it and reads the skin file and its picture and models from that folder, as RQ MOD's
-  sandbox reads them (`rb3d_layout_mod_folder`, `rb3d_mod_folder_of`); **The layout** names the skin
-  file, its base and whose picture it is. A layout outside any mod's folder that names a skin file is
+  folder above it (or in the current folder, for a path given from it) and reads the skin file and
+  its picture and models from that folder, as RQ MOD's sandbox reads them (`rb3d_layout_mod_folder`,
+  `rb3d_mod_folder_of`); **The layout** names the skin file, its base and whose picture it is. A layout outside any mod's folder that names a skin file is
   refused, saying no folder above it holds a `mod.json`.
 - **A skin file opens alone** (a `.json` with `base` and no `cells`, from a mod's folder): drawn in a
   room of samples the builder makes in it (each floor tile in a block of 2 by 2 cells in a hall, each

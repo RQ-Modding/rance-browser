@@ -2051,8 +2051,8 @@ static bool read_layout(struct ctx *c, struct rq_layout *l, const cJSON *root)
 	if (jseed && (!cJSON_IsNumber(jseed) || !(jseed->valuedouble >= 0 && jseed->valuedouble <= SEED_MOST) ||
 	              jseed->valuedouble != floor(jseed->valuedouble))) {
 		problem(c, true, "seed of another shape", "seed must be a whole number from 0 to %d: another draw of the "
-		        "layout's rough walls, its scattered props and its mixed floor tiles (0, the builder's own, without "
-		        "it)", SEED_MOST);
+		        "layout's rough walls, its scattered props and the patches on its floor and its top (0, the "
+		        "builder's own, without it)", SEED_MOST);
 		return false;
 	}
 	if (jseed) {

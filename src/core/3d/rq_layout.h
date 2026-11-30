@@ -81,7 +81,7 @@
  * A natural skin's walls are drawn as the game's (rq_layout_corners gives each corner's points), and a
  * layout changes the draw: "rough" (0 to 2; 1 the game's variation, 0 the walls straight on the cells'
  * sides, 2 twice the game's), "seed" (a whole number: another draw of its rough walls, its scattered
- * props and its mixed floor tiles; 0, the builder's own, without it) and "corners", a list of
+ * props and the patches on its floor and its top; 0, the builder's own, without it) and "corners", a list of
  * { "at": [x, z], "into": [foot, middle, top], "along": a } placing a corner of the floor's outline by
  * hand (cell x,z's south-west corner; its points metres into the rock and along the wall, "along" one
  * number or three), each checked as the draw is: within the reach the rock behind it leaves, the foot

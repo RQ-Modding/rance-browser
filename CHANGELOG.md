@@ -158,6 +158,13 @@ so, and the export's files kept whole through Blender.
   layout) and `corners` (a corner of the floor's outline placed by hand, checked as the draw is), and
   `rq_layout_corners` gives each corner of the outline as the builder drew it, for RQ Map Editor's
   handles. A layout without them builds as before, byte for byte.
+- **The builder's copy reads a skin of a mod's own**, as RQ MOD 2.75.0 does: a layout's `skin` as a
+  skin file's path from the mod's folder (`"skins/crypt.json"`), which takes one of the 13 skins as
+  its base and gives a picture of squares, floor tiles, walls, light and props of its own models in
+  their place, read through the host's new `mod_file` call (`struct rq_layout_game`). The 3D tab
+  gives none yet, so a layout on a skin file is refused with RQ MOD's words: open it from inside a
+  mod's folder. The converter's copy also gives whether a picture of a file has alpha
+  (`rq_glb_picture_alpha`). A layout on one of the 13 builds as before, byte for byte.
 
 ## 1.4.1 (not released)
 

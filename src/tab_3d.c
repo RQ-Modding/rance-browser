@@ -17,6 +17,7 @@
 #include <strings.h>
 
 #include "system4.h"
+#include "system4/file.h"
 #include "system4/utfsjis.h"
 
 #include "browser.h"
@@ -59,7 +60,7 @@ bool tab3d_open_file(const char *path)
 	ui_status("This build has no 3D view: %s does not open", path);
 	return false;
 }
-bool tab3d_file_shot(const char *path, int base, float scale, bool room, char *err, size_t n)
+bool tab3d_file_shot(const char *path, int base, float scale, int room, char *err, size_t n)
 {
 	(void)path;
 	(void)base;
@@ -73,6 +74,7 @@ bool tab3d_file_shot(const char *path, int base, float scale, bool room, char *e
 
 #include "rb3d.h"
 #include "rq_glb.h"
+#include "rq_layout.h"
 
 #define MOT_MISSING (-2)   /* a motion of the game's whose MOT the folder lacks */
 #define MAX_ENTRIES 64
@@ -169,9 +171,20 @@ static struct {
 	int room_mode;             /* -1 by the file (a room when it is one), 1 as a room, 0 as a model */
 	bool figure;               /* Rance's figure at the start, for the room's size */
 	bool shot_top;             /* --shot --room: the room from above, once loaded */
+	/* a game's stock room's cells built by RQ MOD's builder in one of its skins, drawn beside it */
+	bool side_on;
+	int side_pick;             /* the skin (rq_layout_skin's index), or -1 for the room's own */
+	bool side_props;           /* with the room's props (in a skin of its family) */
+	int side_for;              /* the model (T.loaded) it was built for; -1 none, -2 to build again */
+	bool side_ok;              /* built and loaded in v2 */
+	char side_err[1200];
+	struct rb3d_view *v2;      /* its view, of the first's size, sharing the first's box */
+	struct rb3d_layout_result side;   /* the layout built: its room in v2 */
+	struct rb3d_room_read side_read;
+	char *side_json;           /* the layout's text */
 } T = { .kind = -1, .dirty = true, .sel = -1, .loaded = -1, .entry = -1, .want_entry = -1, .cur = -1, .fight = -1,
         .playing = true, .why_row = -1, .base = DEFAULT_BASE, .beside = true, .fscale = 1, .room_mode = -1,
-        .figure = true };
+        .figure = true, .side_pick = -1, .side_props = true, .side_for = -1 };
 
 static int model_index(int model);
 
@@ -1060,14 +1073,125 @@ static void cell_tip(V2 a, float w, float h)
 	             4 * z + 4);
 }
 
+/* ---- a game room's cells in one of RQ MOD's skins, beside it ---- */
+
+/* A stock room of one of RQ MOD's skins (the game's rooms its builder copies), in Rance Quest. */
+static bool side_room(const struct rb3d_model *m)
+{
+	return G.rq && G.h.red && m && m->kind == RB3D_MAP && rb3d_room_skin(m->path) >= 0;
+}
+
+static int side_skin(const struct rb3d_model *m)
+{
+	return T.side_pick >= 0 ? T.side_pick : rb3d_room_skin(m->path);
+}
+
+/* The room shown read as a layout of cells (rb3d_room_layout) and built in the skin picked as RQ MOD
+ * builds a layout, into the second view, framed by the first's box. */
+static void side_build(void)
+{
+	if (T.side_for != T.loaded)
+		T.side_pick = T.side_for == -2 ? T.side_pick : -1;   /* another room: its own skin first */
+	T.side_for = T.loaded;
+	T.side_ok = false;
+	T.side_err[0] = 0;
+	const struct rb3d_model *m = T.loaded >= 0 ? &T.l.m[T.loaded] : NULL;
+	if (!T.side_on || !T.ok || !side_room(m))
+		return;
+	char err[1200] = "";
+	struct rb3d_room_read rd;
+	char *json = rb3d_room_layout(G.h.red, m->path, side_skin(m), T.side_props, &rd, err, sizeof err);
+	if (!json) {
+		snprintf(T.side_err, sizeof T.side_err, "%s", err);
+		return;
+	}
+	char name[300];
+	snprintf(name, sizeof name, "rooms/%s.json", m->folder);
+	struct rb3d_layout_result res;
+	rb3d_layout_check_with(G.h.red, mod_model_layout_game(), json, strlen(json), name, &res);
+	if (!res.taken) {
+		const char *why = "RQ MOD's builder refuses it";
+		for (int i = 0; i < res.nproblems; i++)
+			if (res.problems[i].error) {
+				why = res.problems[i].text;
+				break;
+			}
+		snprintf(T.side_err, sizeof T.side_err, "RQ MOD refuses the layout: %s", why);
+		rb3d_layout_result_free(&res);
+		free(json);
+		return;
+	}
+	if (!T.v2 && !(T.v2 = rb3d_view_new(G.f.red, T.vw > 0 ? T.vw : 640, T.vh > 0 ? T.vh : 480, err, sizeof err))) {
+		snprintf(T.side_err, sizeof T.side_err, "%s", err);
+		rb3d_layout_result_free(&res);
+		free(json);
+		return;
+	}
+	bool ok = rb3d_view_room_load(T.v2, res.glb, err, sizeof err);
+	rb3d_set_mod_model(NULL, NULL);   /* a file's room sets its own before it loads */
+	/* the view holds nothing of the layout built before now */
+	rb3d_layout_result_free(&T.side);
+	free(T.side_json);
+	T.side = res;
+	T.side_json = json;
+	T.side_read = rd;
+	if (!ok) {
+		snprintf(T.side_err, sizeof T.side_err, "%s", err);
+		return;
+	}
+	rb3d_view_share_box(T.v2, T.v);
+	T.side_ok = true;
+}
+
+static bool side_shown(void)
+{
+	return T.side_on && T.side_ok && T.v2 && T.loaded >= 0 && T.side_for == T.loaded;
+}
+
+/* A view's frame at a and b, its label at its top left. */
+static void pane(ImDrawList *dl, struct rb3d_view *v, V2 a, V2 b, const struct rb3d_draw *d, const char *label)
+{
+	if (T.under == UNDER_SQUARES)
+		draw_checker(dl, a, b, S(10), 0xff595959, 0xff7a7a7a);
+	if (v == T.v) {
+		if (draw(d)) {
+			int tw, th;
+			unsigned tex = rb3d_view_texture(T.v, &tw, &th);
+			if (tex)
+				ImDrawList_AddImage(dl, texref(tex), a, b, v2(0, 0), v2(1, 1), 0xffffffff);
+		}
+	} else {
+		char err[512] = "";
+		if (rb3d_view_draw(v, (uint64_t)T.clock, d, err, sizeof err)) {
+			int tw, th;
+			unsigned tex = rb3d_view_texture(v, &tw, &th);
+			if (tex)
+				ImDrawList_AddImage(dl, texref(tex), a, b, v2(0, 0), v2(1, 1), 0xffffffff);
+		} else {
+			T.side_ok = false;
+			snprintf(T.side_err, sizeof T.side_err, "%s", err[0] ? err : "The layout's room could not be drawn");
+		}
+	}
+	if (label) {
+		V2 p = v2(a.x + S(6), a.y + S(4));
+		ImDrawList_AddText_Vec2(dl, v2(p.x + 1, p.y + 1), 0xc0000000, label, NULL);
+		ImDrawList_AddText_Vec2(dl, p, 0xffffffff, label, NULL);
+	}
+	ImDrawList_AddRect(dl, v2(a.x - 1, a.y - 1), v2(b.x + 1, b.y + 1), 0x50ffffff, 0, 1, 0);
+}
+
 static void stage(void)
 {
 	V2 av = igGetContentRegionAvail();
 	float w = floorf(av.x), h = floorf(av.y);
 	if (w < 16 || h < 16)
 		return;
+	bool two = T.ok && side_shown();
+	float gap = two ? (float)S(6) : 0;
+	if (two)
+		w = floorf((w - gap) / 2);
 	float bw = w, bh = h;
-	if (fight_camera_now()) {
+	if (!two && fight_camera_now()) {
 		/* A fight's 3D is drawn in a view of 1024 by 378 (the top of the screen, over the fight's
 		 * panels); the camera's 40 degrees run across it. */
 		if (w * 378 > h * 1024)
@@ -1085,6 +1209,16 @@ static void stage(void)
 			snprintf(T.err, sizeof T.err, "%s", err);
 		}
 	}
+	if (two) {
+		int sw = 0, sh = 0;
+		rb3d_view_texture(T.v2, &sw, &sh);
+		char err[512] = "";
+		if ((sw != pw || sh != ph) && !rb3d_view_resize(T.v2, pw, ph, err, sizeof err)) {
+			T.side_ok = false;
+			snprintf(T.side_err, sizeof T.side_err, "%s", err);
+			two = false;
+		}
+	}
 	V2 pos = igGetCursorScreenPos();
 	V2 a = v2(pos.x + floorf((w - bw) / 2), pos.y + floorf((h - bh) / 2)), b = v2(a.x + bw, a.y + bh);
 	igSetCursorScreenPos(a);
@@ -1093,21 +1227,27 @@ static void stage(void)
 	mouse(bw, bh);
 	bool tip = igIsItemHovered(0) && !igIsItemActive();
 	ImDrawList *dl = igGetWindowDrawList();
-	if (T.under == UNDER_SQUARES)
-		draw_checker(dl, a, b, S(10), 0xff595959, 0xff7a7a7a);
-	if (T.ok) {
-		struct rb3d_draw d;
-		draw_params(&d);
-		if (draw(&d)) {
-			int tw, th;
-			unsigned tex = rb3d_view_texture(T.v, &tw, &th);
-			if (tex)
-				ImDrawList_AddImage(dl, texref(tex), a, b, v2(0, 0), v2(1, 1), 0xffffffff);
-		}
-		if (tip && T.loaded == SEL_FILE && T.file.room)
-			cell_tip(a, bw, bh);
+	struct rb3d_draw d;
+	draw_params(&d);
+	if (!T.ok) {
+		if (T.under == UNDER_SQUARES)
+			draw_checker(dl, a, b, S(10), 0xff595959, 0xff7a7a7a);
+		ImDrawList_AddRect(dl, v2(a.x - 1, a.y - 1), v2(b.x + 1, b.y + 1), 0x50ffffff, 0, 1, 0);
+		return;
 	}
-	ImDrawList_AddRect(dl, v2(a.x - 1, a.y - 1), v2(b.x + 1, b.y + 1), 0x50ffffff, 0, 1, 0);
+	pane(dl, T.v, a, b, &d, two ? "The game's room" : NULL);
+	if (tip && T.loaded == SEL_FILE && T.file.room)
+		cell_tip(a, bw, bh);
+	if (!two)
+		return;
+	V2 a2 = v2(a.x + bw + gap, a.y), b2 = v2(a2.x + bw, b.y);
+	igSetCursorScreenPos(a2);
+	igInvisibleButton("##side", v2(bw, bh), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight |
+	                  ImGuiButtonFlags_MouseButtonMiddle);
+	mouse(bw, bh);
+	char label[160];
+	snprintf(label, sizeof label, "Its cells built by RQ MOD in the skin %s", rq_layout_skin_name(T.side_read.skin));
+	pane(dl, T.v2, a2, b2, &d, label);
 }
 
 /* ---- the middle: the controls and the view ---- */
@@ -2104,7 +2244,8 @@ static void file_model(void)
 	T.fm.folder = T.file.stem;
 	T.fm.raw_folder = T.file.stem;
 	T.fm.path = T.file.room ? MOD_ROOM_PATH : MOD_MODEL_PATH;
-	snprintf(label, sizeof label, "a %s of a mod's own, from %s", T.file.room ? "room" : "model", T.file.name);
+	snprintf(label, sizeof label, "a %s of a mod's own, from %s", T.file.layout ? "room built from a layout" :
+	         T.file.room ? "room" : "model", T.file.name);
 	T.fm.label = label;
 	T.fm.en = none;
 	T.fm.entry = T.fm.bg_no = T.fm.object = -1;
@@ -2361,10 +2502,23 @@ static void base_row(void)
 		igSetTooltip("rq.monster.model's scale: 1 draws the file's metres as they are. Drag, or double-click to type.");
 }
 
-/* "Read it as a room": the file read again the other way. */
+/* "Read it as a room", "Read it as a layout": the file read again the other way. */
 static void room_toggle(void)
 {
 	const struct mod_model *f = &T.file;
+	if (f->json) {
+		bool layout = f->layout;
+		if (igCheckbox("Read it as a layout", &layout)) {
+			T.room_mode = layout ? 2 : 1;
+			reread_file(false);
+		}
+		if (igIsItemHovered(0))
+			igSetTooltip("As rq.dungeon.room reads its layout: a JSON file of cells (\"skin\" and \"cells\"), built in one\n"
+			             "of RQ MOD's skins from the game's pictures and props. A .json is read as a layout by itself;\n"
+			             "unticked, the file is read as a glTF file.");
+		if (f->layout)
+			return;
+	}
 	bool room = f->room;
 	if (igCheckbox("Read it as a room", &room)) {
 		T.room_mode = room ? 1 : 0;
@@ -2406,9 +2560,64 @@ static void room_marks_facts(const struct mod_model *f)
 		dim("%d on %d,%d (%s)", i + 1, m.wide[i].x, m.wide[i].z, m.wide[i].name);
 }
 
+/* The layout's room written for Blender, where the creator picks. */
+static void export_room(void)
+{
+	const struct mod_model *f = &T.file;
+	char name[700], path[2048], err[1200];
+	snprintf(name, sizeof name, "%s.glb", f->stem);
+	if (!win_pick_save("Export the room for Blender", name, "glb", path, sizeof path))
+		return;
+	char rel[760];
+	snprintf(rel, sizeof rel, "rooms/%s", f->name);
+	struct rb3d_room_export ex;
+	if (rb3d_layout_export(f->built, rel, path, APP_NAME " " BROWSER_VERSION, &ex, err, sizeof err))
+		ui_status("Exported %s (%.0f KB, %d %s, %d %s as empties): it holds the game's pictures, for your own use, "
+		          "never in a mod's release", path, ex.bytes / 1024.0, ex.pictures, plural(ex.pictures, "picture", "pictures"),
+		          ex.markers, plural(ex.markers, "marker", "markers"));
+	else
+		ui_status("Could not export %s: %s", f->name, err);
+}
+
+/* What the builder made of the layout's cells, as RQ MOD's log line says it, and its export. */
+static void layout_facts(const struct mod_model *f)
+{
+	if (!f->built || !f->built->layout)
+		return;
+	struct rq_layout_info li;
+	rq_layout_info(f->built->layout, &li);
+	igSeparatorText("The layout");
+	fact("Skin", "%s (the game's tileset %d)", li.skin, li.kind);
+	fact("Its pictures", "%s\\%s, from the game's files", li.folder, li.picture);
+	fact("Floor", "%d %s, %d floor %s", li.floor, plural(li.floor, "cell", "cells"), li.floor_tiles,
+	     plural(li.floor_tiles, "tile", "tiles"));
+	fact("Built", "%d %s, a top of %d %s, %d drawn triangles", li.walls, plural(li.walls, "wall", "walls"), li.top,
+	     plural(li.top, "cell", "cells"), li.triangles);
+	if (li.props || li.scattered || li.standing || li.on_top)
+		fact("Props", "%d of the layout's (%d wall %s, %d standing), %d scattered by the skin, %d on the top", li.props,
+		     li.tile_props, plural(li.tile_props, "tile", "tiles"), li.standing, li.scattered, li.on_top);
+	if (li.raised || li.ramps || li.stairs || li.ledges)
+		fact("Heights", "%d raised %s, %d ramp %s, %d of stairs, %d %s, the highest at %.1f m", li.raised,
+		     plural(li.raised, "cell", "cells"), li.ramps, plural(li.ramps, "cell", "cells"), li.stairs, li.ledges,
+		     plural(li.ledges, "ledge", "ledges"), li.highest);
+	if (li.rough)
+		fact("Rough walls", "variation %.2f, seed %d, %d %s placed by hand", li.variation, li.seed, li.corners,
+		     plural(li.corners, "corner", "corners"));
+	if (li.water)
+		fact("Water", "over %d %s", li.water, plural(li.water, "cell", "cells"));
+	if (li.drops)
+		fact("Drops", "%d solid %s, %d %s", li.drops, plural(li.drops, "cell", "cells"), li.cliffs,
+		     plural(li.cliffs, "cliff", "cliffs"));
+	if (li.stream)
+		fact("Stream", "%d %s past the exits", li.stream, plural(li.stream, "cell", "cells"));
+	fact("Its check", "%.1f ms, as RQ MOD builds it at the call", f->built->ms);
+}
+
 static void right_room(void)
 {
 	const struct mod_model *f = &T.file;
+	if (f->layout)
+		layout_facts(f);
 	igSeparatorText("The room");
 	fact("Meshes", "%d, with %d %s and %d %s", f->meshes, f->triangles, plural(f->triangles, "triangle", "triangles"),
 	     f->materials, plural(f->materials, "material", "materials"));
@@ -2425,7 +2634,8 @@ static void right_room(void)
 	room_marks_facts(f);
 	if (G.rq) {
 		igSeparatorText("From a mod");
-		dim("The file in the mod's rooms folder, as a room of the mod's own:");
+		dim(f->layout ? "The layout in the mod's rooms folder, built by RQ MOD in its skin as a room of the mod's own:"
+		              : "The file in the mod's rooms folder, as a room of the mod's own:");
 		char line[2400];
 		mod_model_room_line(f, line, sizeof line);
 		ui_lua_line("file-room", line);
@@ -2442,7 +2652,8 @@ static void right_file(void)
 {
 	const struct mod_model *f = &T.file;
 	igSeparatorText(f->name);
-	fact("Kind", f->room ? "A room of a mod's own (glTF)" : "A model of a mod's own (glTF)");
+	fact("Kind", f->layout ? "A room of a mod's own, a layout of cells (built by RQ MOD's builder)"
+	             : f->room ? "A room of a mod's own (glTF)" : "A model of a mod's own (glTF)");
 	fact("File", "%s", f->path);
 	fact("Size", "%.1f KB", f->bytes / 1024.0);
 	room_toggle();
@@ -2462,6 +2673,17 @@ static void right_file(void)
 	}
 	if (f->room) {
 		right_room();
+		if (f->layout && f->built && f->built->taken) {
+			igSeparatorText("For Blender");
+			if (igButton("Export the room for Blender (.glb)...", v2(-1, 0)))
+				export_room();
+			if (igIsItemHovered(0))
+				igSetTooltip("The room RQ MOD builds from the layout, with its walk mesh and its markers as empties\n"
+				             "(start.N, exit.E, spot01...), to model a room of your own on it in Blender and give it to\n"
+				             "rq.dungeon.room's file. It holds the game's pictures from your copy: for your own use,\n"
+				             "never in a mod's release; put pictures of your own in their place.");
+			dim("It holds the game's own pictures, from your copy: for your own use, never in a mod's release.");
+		}
 		file_buttons();
 		return;
 	}
@@ -2499,6 +2721,94 @@ static void right_file(void)
 		ui_lua_line("file-figure", line);
 	}
 	file_buttons();
+}
+
+/* The layout read from the room saved where the creator picks: the game's floor plan as a layout of
+ * cells, for RQ Map Editor or a mod's rooms folder (no picture of the game's in it). */
+static void save_side_layout(const struct rb3d_model *m)
+{
+	char name[300], path[2048];
+	snprintf(name, sizeof name, "%s.json", m->folder);
+	if (!T.side_json || !win_pick_save("Save the room's layout of cells", name, "json", path, sizeof path))
+		return;
+	FILE *f = file_open_utf8(path, "wb");
+	size_t len = strlen(T.side_json);
+	bool ok = f && fwrite(T.side_json, 1, len, f) == len;
+	if (f && fclose(f))
+		ok = false;
+	if (ok)
+		ui_status("Saved %s: the room's cells as a layout in the skin %s, for a mod's rooms folder or RQ Map Editor",
+		          path, rq_layout_skin_name(T.side_read.skin));
+	else
+		ui_status("Could not write %s", path);
+}
+
+/* The skins: the room's cells built in one of them beside it, what the builder made, the layout saved. */
+static void side_panel(const struct rb3d_model *m)
+{
+	int own = rb3d_room_skin(m->path);
+	igSeparatorText("In RQ MOD's skins");
+	dim("One of the game's stock rooms RQ MOD's skin %s is measured on: its cells read as a layout of cells "
+	    "(rq.dungeon.room's layout) and built by RQ MOD's builder, drawn beside it with the same camera.",
+	    rq_layout_skin_name(own));
+	if (igCheckbox("Beside it, built by RQ MOD", &T.side_on)) {
+		T.side_pick = -1;   /* its own skin first */
+		T.side_for = -2;
+	}
+	if (igIsItemHovered(0))
+		igSetTooltip("The floor cells from the room's walk mesh, each cell's floor tile from the square its floor\n"
+		             "takes, its torches, windows, doors, pillars, plants and posters on their walls, built in the\n"
+		             "skin picked from your copy's pictures as RQ MOD builds a mod's layout. A natural skin's rocks\n"
+		             "and trees are scattered by RQ MOD, not placed where the game's stand.");
+	if (!T.side_on)
+		return;
+	int sk = side_skin(m);
+	char cur[96];
+	snprintf(cur, sizeof cur, "%s%s", rq_layout_skin_name(sk), sk == own ? " (its own)" : "");
+	igSetNextItemWidth(-1);
+	if (igBeginCombo("##skin", cur, 0)) {
+		struct rq_layout_skin s;
+		for (int i = 0; rq_layout_skin(i, &s); i++) {
+			char item[160];
+			snprintf(item, sizeof item, "%s%s · the game's tileset %d, %d floor %s, %d %s", s.name,
+			         i == own ? " (its own)" : "", s.kind, s.nfloors, plural(s.nfloors, "tile", "tiles"), s.nprops,
+			         plural(s.nprops, "prop", "props"));
+			if (igSelectable_Bool(item, i == sk, 0, v2(0, 0)) && i != sk) {
+				T.side_pick = i == own ? -1 : i;
+				T.side_for = -2;
+			}
+		}
+		igEndCombo();
+	}
+	if (igIsItemHovered(0))
+		igSetTooltip("RQ MOD's skins. In another skin of the room's family (the Castle; Malgrid's three; the\n"
+		             "Building) the room keeps its floor tiles and props; in any other skin its cells alone.");
+	if (igCheckbox("With its props", &T.side_props))
+		T.side_for = -2;
+	if (T.side_err[0])
+		red_text("%s", T.side_err);
+	if (!T.side_ok || !T.side.layout)
+		return;
+	const struct rb3d_room_read *rd = &T.side_read;
+	struct rq_layout_info li;
+	rq_layout_info(T.side.layout, &li);
+	fact("Read", "%d floor %s, %d by %d from cell %d,%d, %d with a tile of their own, %d %s, in %.1f ms", rd->floor,
+	     plural(rd->floor, "cell", "cells"), rd->w, rd->h, rd->x0, rd->z0 + rd->h - 1, rd->tiles, rd->props,
+	     plural(rd->props, "prop", "props"), rd->ms);
+	if (rd->patches)
+		fact("Carpet", "%d %s%s", rd->patches, plural(rd->patches, "patch", "patches"),
+		     rd->crowded ? ", some touching four others (a layout has four characters for the carpet)" : "");
+	if (rd->unknown)
+		fact("Squares", "%d of the floor's on a square no tile of the skin has, built as its default", rd->unknown);
+	fact("Built", "%d %s, a top of %d %s, %d triangles, %d scattered, in %.1f ms", li.walls,
+	     plural(li.walls, "wall", "walls"), li.top, plural(li.top, "cell", "cells"), li.triangles, li.scattered,
+	     T.side.ms);
+	if (igButton("Save the layout (.json)...", v2(-1, 0)))
+		save_side_layout(m);
+	if (igIsItemHovered(0))
+		igSetTooltip("The room's cells as a layout of cells in the skin picked (its tiles and props), to start a\n"
+		             "room of your own from in RQ Map Editor, or as it is in a mod's rooms folder for\n"
+		             "rq.dungeon.room's layout. It holds cells and names, none of the game's pictures.");
 }
 
 static void right(void)
@@ -2548,6 +2858,8 @@ static void right(void)
 	}
 	if (G.rq)
 		lua_lines(m);
+	if (T.ok && T.loaded == T.sel && side_room(m))
+		side_panel(m);
 	if (T.ok && T.loaded == T.sel) {
 		igSeparator();
 		if (igButton("Save this frame as PNG...", v2(-1, 0)))
@@ -2604,14 +2916,16 @@ static int pos_of(int i)
 /* The button that opens a model file, and the file open as the list's first row. */
 static void file_row(void)
 {
-	if (igButton("Open a model file (.glb, .gltf)...", v2(-1, 0))) {
+	if (igButton("Open a model or room file (.glb, .gltf, .json)...", v2(-1, 0))) {
 		char path[2048];
-		if (win_pick_open("Open a model of a mod's own", "glTF models (.glb, .gltf)", "*.glb;*.gltf", path, sizeof path))
+		if (win_pick_open("Open a model or a room of a mod's own", "glTF models and room layouts (.glb, .gltf, .json)",
+		                  "*.glb;*.gltf;*.json", path, sizeof path))
 			tab3d_open_file(path);
 	}
 	if (igIsItemHovered(0))
-		igSetTooltip("A model made for a mod, read and checked as RQ MOD reads one, drawn as the game draws it\n"
-		             "and read again each time the file changes. A file dropped on the window opens too.");
+		igSetTooltip("A model or a room made for a mod (a room's layout of cells too, a .json), read and checked as\n"
+		             "RQ MOD reads one, drawn as the game draws it and read again each time the file changes. A file\n"
+		             "dropped on the window opens too.");
 	if (!T.file.path)
 		return;
 	float rh = igGetTextLineHeightWithSpacing() * 2;
@@ -2623,8 +2937,11 @@ static void file_row(void)
 	char sub[200];
 	int notes = T.file.nproblems - T.file.nerrors;
 	if (T.file.nerrors)
-		snprintf(sub, sizeof sub, "RQ MOD refuses it%s: %d %s", T.file.room ? " as a room" : "", T.file.nerrors,
-		         plural(T.file.nerrors, "error", "errors"));
+		snprintf(sub, sizeof sub, "RQ MOD refuses it%s: %d %s", T.file.layout ? " as a layout" : T.file.room ? " as a room" : "",
+		         T.file.nerrors, plural(T.file.nerrors, "error", "errors"));
+	else if (T.file.layout)
+		snprintf(sub, sizeof sub, "A mod's room, a layout · %d floor %s%s", T.file.floor, plural(T.file.floor, "cell", "cells"),
+		         notes ? " · notes" : "");
 	else if (T.file.room && notes)
 		snprintf(sub, sizeof sub, "A mod's room · %d floor %s · %d %s", T.file.floor, plural(T.file.floor, "cell", "cells"),
 		         notes, plural(notes, "note", "notes"));
@@ -2745,6 +3062,8 @@ void tab_3d(void)
 	}
 	look_at_file();
 	load();
+	if (T.side_on && T.side_for != T.loaded)
+		side_build();
 	advance();
 	keys();
 	igBeginChild_Str("left", v2(S(340), 0), ImGuiChildFlags_Borders | ImGuiChildFlags_ResizeX, 0);
@@ -2836,6 +3155,26 @@ bool tab3d_shot(const struct shot3d *s, char *err, size_t n)
 	}
 	T.shot_top = s->room && !s->map_camera;
 	T.d.map_camera = s->map_camera;
+	if (s->skin) {
+		if (file || !side_room(m)) {
+			snprintf(err, n, "--skin takes one of the stock rooms of RQ MOD's skins (mapE_news01, mapA_ew01...)%s%s",
+			         file ? "" : "; ", file ? "" : m->folder);
+			return false;
+		}
+		int sk = -2;
+		for (int i = 0; rq_layout_skin_name(i) && sk == -2; i++)
+			if (!strcmp(rq_layout_skin_name(i), s->skin))
+				sk = i;
+		if (!strcmp(s->skin, "own"))
+			sk = -1;
+		if (sk == -2) {
+			snprintf(err, n, "--skin %s: RQ MOD has no skin of that name (or own)", s->skin);
+			return false;
+		}
+		T.side_on = true;
+		T.side_pick = sk;
+		T.side_for = -2;
+	}
 	/* The motion is checked here, with the list, before the window opens (in the entry a model's
 	 * number picked; a model file's moment or animation). */
 	if (file) {
@@ -2895,12 +3234,13 @@ bool tab3d_open_file(const char *path)
 	return true;
 }
 
-bool tab3d_file_shot(const char *path, int base, float scale, bool room, char *err, size_t n)
+bool tab3d_file_shot(const char *path, int base, float scale, int room, char *err, size_t n)
 {
 	init();
 	T.shot = true;
 	T.prefs = true;   /* the settings file's choices do not change a shot */
-	if (!open_file_as(path, room ? 1 : -1, err, n))
+	int mode = room == 2 ? 2 : room == 1 ? (mod_model_is_layout(path) ? 2 : 1) : -1;
+	if (!open_file_as(path, mode, err, n))
 		return false;
 	if (T.file.room && (base || scale > 0)) {
 		snprintf(err, n, "--base and --model-scale are a monster's model's: %s is read as a room", T.file.name);
@@ -2943,6 +3283,22 @@ bool tab3d_save_view(const char *path, char *err, size_t n)
 		snprintf(err, n, "could not draw the frame%s%s", T.err[0] ? ": " : "", T.err);
 		return false;
 	}
+	/* with a room's layout beside it, the two frames side by side, the game's on the left */
+	int w2 = 0, h2 = 0;
+	char err2[512] = "";
+	uint8_t *px2 = side_shown() && rb3d_view_draw(T.v2, (uint64_t)T.clock, &d, err2, sizeof err2)
+	             ? rb3d_view_rgba(T.v2, &w2, &h2) : NULL;
+	if (px2 && h2 == h) {
+		uint8_t *both = xcalloc((size_t)(w + w2) * h, 4);
+		for (int y = 0; y < h; y++) {
+			memcpy(both + (size_t)y * (w + w2) * 4, px + (size_t)y * w * 4, (size_t)w * 4);
+			memcpy(both + ((size_t)y * (w + w2) + w) * 4, px2 + (size_t)y * w2 * 4, (size_t)w2 * 4);
+		}
+		free(px);
+		px = both;
+		w += w2;
+	}
+	free(px2);
 	bool ok = save_png(path, px, w, h);
 	free(px);
 	if (!ok)

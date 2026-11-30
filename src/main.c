@@ -1,6 +1,6 @@
 /* rance-browser.exe: the window, the tabs, and the command line.
  *
- *   rance-browser [--game DIR] [--scale F] [FILE.aff|FILE.swf|FILE.glb|FILE.gltf]
+ *   rance-browser [--game DIR] [--scale F] [FILE.aff|FILE.swf|FILE.glb|FILE.gltf|FILE.json]
  *                                            the window (--scale: the size of the text and layout,
  *                                            the display's scale by default; a Flash file from disk
  *                                            opens in the Flash tab, a model file in the 3D tab)
@@ -92,23 +92,30 @@ static struct {
 	bool base_given;
 	float model_scale;         /* --model-scale: the size its Lua line gives, or 0 */
 	bool room;                 /* --room: --check-model's or --model's file read as a room's */
+	bool layout;               /* --layout: --check-model's or --model's file read as a layout of cells */
+	const char *export_room;   /* --export-room OUT.glb: --check-model's layout exported for Blender */
 	bool map_camera;           /* --map-camera: --model's room by the map's camera (and --room) */
+	const char *layout_of;     /* --layout-of OUT: a game room's layout of cells, or each stock room's */
+	const char *skin;          /* --skin NAME: --layout-of's skin, or the skin --shot 3d draws a room's in */
+	bool no_props;             /* --no-props: --layout-of's layout without its props */
 } A = { .shot_tab = -1, .select = -1, .w = 1440, .h = 860 };
 
-/* A model file of a mod's own, by its name's end. */
+/* A model file of a mod's own, or a room's layout of cells, by its name's end. */
 static bool model_file_name(const char *path)
 {
 	size_t n = strlen(path);
-	return (n > 4 && !strcasecmp(path + n - 4, ".glb")) || (n > 5 && !strcasecmp(path + n - 5, ".gltf"));
+	return (n > 4 && !strcasecmp(path + n - 4, ".glb")) || (n > 5 && !strcasecmp(path + n - 5, ".gltf")) ||
+	       (n > 5 && !strcasecmp(path + n - 5, ".json"));
 }
 
 static void usage(void)
 {
 	win_attach_console();
 	printf(APP_NAME " " BROWSER_VERSION ": the files of AliceSoft's System 4 games.\n\n"
-	       "  " APP_EXE " [--game DIR] [--scale F] [FILE.aff|FILE.swf|FILE.glb|FILE.gltf]\n"
+	       "  " APP_EXE " [--game DIR] [--scale F] [FILE.aff|FILE.swf|FILE.glb|FILE.gltf|FILE.json]\n"
 	       "  " APP_EXE " --check [--game DIR] [--out FILE]\n"
-	       "  " APP_EXE " --check-model FILE [--game DIR] [--animations-for MODEL | --room] [--out FILE.json]\n"
+	       "  " APP_EXE " --check-model FILE [--game DIR] [--animations-for MODEL | --room | --layout]\n"
+	       "            [--export-room OUT.glb] [--out FILE.json]\n"
 	       "      a model file of a mod's own (.glb, .gltf) checked as RQ MOD reads it: its problems, what it\n"
 	       "      is and the animation each moment of a fight plays; with the game, also drawn through every\n"
 	       "      frame of each animation and in a fight (exit 3 when RQ MOD refuses it)\n"
@@ -118,6 +125,12 @@ static void usage(void)
 	       "      --room: the file as a room's, as RQ MOD reads one for rq.dungeon.room: its walk mesh, its\n"
 	       "      floor cells, its markers and the Lua line; with the game, drawn from above with its cells and\n"
 	       "      markers and by the map's camera with Rance at the start (exit 3 when RQ MOD refuses it)\n"
+	       "      --layout: the file as a layout of cells (a .json is one by itself, or one with the keys skin\n"
+	       "      and cells), built and checked as RQ MOD does for rq.dungeon.room's layout, then as a room\n"
+	       "      (takes the game: its skin's pictures and props are in its files)\n"
+	       "      --export-room OUT.glb: the layout's room written for Blender (the game's pictures from your\n"
+	       "      copy, the markers as empties; for your own use, never in a mod's release), read back as a\n"
+	       "      room's file and compared with the layout's (exit 3 when it differs)\n"
 	       "  " APP_EXE " --shot TAB FILE.png [--game DIR] [--select N|NAME] [--grid] [--frame N] [--file PATH]\n"
 	       "            [--motion NAME] [--fight BG] [--fight-camera] [--walk] [--bones] [--size WxH] [--scale F]\n"
 	       "      TAB: cgs, flash, music, sounds, voices, 3d, textures, pictures, dungeons or names\n"
@@ -136,13 +149,22 @@ static void usage(void)
 	       "      turns them (hue -360 to 360 degrees, saturation and lightness 0 to 4, default 1; NAME *:\n"
 	       "      every colour texture); repeatable, 64 in all with --texture (3d)\n"
 	       "      --view-only: the 3D view's frame alone, see-through where nothing is drawn (3d)\n"
-	       "      --model FILE: a model file of a mod's own (.glb, .gltf) in the place of --select (3d);\n"
+	       "      --model FILE: a model file of a mod's own (.glb, .gltf) or a room's layout (.json) in the place\n"
+	       "      of --select (3d);\n"
 	       "      --motion then takes its animation's name, a moment (idle, attack, big_attack, damage) or none;\n"
 	       "      --base N: the game monster's model it is based on, beside it in a fight (default\n"
 	       "      100122, the Cockroach; none: alone); --model-scale F: the size its Lua line gives it\n"
 	       "      --room: the file read as a room's (a file in a folder named rooms, or with a walk mesh, is\n"
 	       "      one by itself), seen from above, north at the top, with its cells, markers and Rance at its\n"
-	       "      start; --map-camera: by the game's camera on a quest's map, on the party at the start\n"
+	       "      start; --map-camera: by the game's camera on a quest's map, on the party at the start;\n"
+	       "      --layout: the file read as a layout of cells (a .json is one by itself)\n"
+	       "      --skin NAME: a stock room of one of RQ MOD's skins (--select mapE_news01) with its cells\n"
+	       "      built in the skin NAME beside it, by one camera (own: the room's own skin; 3d)\n"
+	       "  " APP_EXE " --layout-of OUT.json --select NAME [--skin NAME] [--no-props] [--game DIR]\n"
+	       "  " APP_EXE " --layout-of DIR --all [--skin NAME] [--no-props] [--game DIR]\n"
+	       "      a stock room of one of RQ MOD's skins read as a layout of cells (rq.dungeon.room's layout):\n"
+	       "      its floor cells, floor tiles and props, and a start, in its own skin or the one --skin\n"
+	       "      names (another family's: the cells alone); --all: each stock room as DIR\\folder.json\n"
 	       "  " APP_EXE " --export OUT.glb --select NAME [--game DIR] [--texture NAME=FILE.png[,...]]...\n"
 	       "            [--colors NAME=H[,S[,L]]]...\n"
 	       "  " APP_EXE " --export DIR (--select NAME | --kind KIND | --all) [--game DIR]\n"
@@ -172,7 +194,8 @@ static void usage(void)
 
 static void on_error(const char *msg)
 {
-	if (A.check || A.shot_path || A.export_out || A.roundtrip_out || A.tex_out || A.decode_in || A.check_model) {
+	if (A.check || A.shot_path || A.export_out || A.roundtrip_out || A.tex_out || A.decode_in || A.check_model ||
+	    A.layout_of) {
 		fprintf(stderr, "%s\n", msg);
 		return;
 	}
@@ -223,7 +246,7 @@ static bool find_game(char *out, size_t n)
 		snprintf(out, n, "%s", last);
 		return true;
 	}
-	if (A.check || A.shot_path || A.export_out || A.tex_out || A.check_model)
+	if (A.check || A.shot_path || A.export_out || A.tex_out || A.check_model || A.layout_of)
 		return false;
 	return pick_game(out, n);
 }
@@ -327,6 +350,16 @@ static void parse_args(int argc, char **argv)
 			A.model = argv[++i];
 		} else if (!strcmp(a, "--room")) {
 			A.room = true;
+		} else if (!strcmp(a, "--layout")) {
+			A.layout = true;
+		} else if (!strcmp(a, "--layout-of") && i + 1 < argc) {
+			A.layout_of = argv[++i];
+		} else if (!strcmp(a, "--skin") && i + 1 < argc) {
+			A.skin = argv[++i];
+		} else if (!strcmp(a, "--no-props")) {
+			A.no_props = true;
+		} else if (!strcmp(a, "--export-room") && i + 1 < argc) {
+			A.export_room = argv[++i];
 		} else if (!strcmp(a, "--map-camera")) {
 			A.room = A.map_camera = true;
 		} else if (!strcmp(a, "--base") && i + 1 < argc) {
@@ -650,7 +683,8 @@ static void core_message(const char *text)
 int main(int argc, char **argv)
 {
 	parse_args(argc, argv);
-	if (A.check || A.export_out || A.roundtrip_out || A.tex_out || A.decode_in || A.ntries || A.view_only || A.check_model)
+	if (A.check || A.export_out || A.roundtrip_out || A.tex_out || A.decode_in || A.ntries || A.view_only || A.check_model ||
+	    A.layout_of)
 		win_attach_console();
 	sys_silent = true;
 	sys_error_handler = on_error;
@@ -663,6 +697,9 @@ int main(int argc, char **argv)
 	    (A.check_model && (A.check || A.shot_path || A.export_out || A.roundtrip_out || A.tex_out || A.decode_in || A.model)) ||
 	    (A.moves_for && !A.check_model) || (A.room && A.moves_for) ||
 	    (A.room && !(A.check_model || (A.model && shot3d))) || (A.map_camera && A.check_model) ||
+	    (A.layout && !(A.check_model || (A.model && shot3d))) || (A.layout && A.moves_for) ||
+	    (A.export_room && !A.check_model) || (A.no_props && !A.layout_of) || (A.skin && !(A.layout_of || shot3d)) ||
+	    (A.layout_of && (A.check || A.shot_path || A.export_out || A.roundtrip_out || A.tex_out || A.check_model || A.model)) ||
 	    ((A.base_given || A.model_scale) && !(A.model && shot3d)) || (A.model && A.shot_path && !shot3d) ||
 	    (A.model && shot3d && (A.select >= 0 || A.select_name)) || (A.model && (A.export_out || A.roundtrip_out || A.tex_out))) {
 		usage();
@@ -677,15 +714,25 @@ int main(int argc, char **argv)
 	if (!find_game(dir, sizeof dir)) {
 		/* a model file is checked without a game too: then not drawn */
 		if (A.check_model)
-			return run_check_model(NULL, A.check_model, A.out, A.moves_for, A.room);
+			return run_check_model(NULL, A.check_model, A.out, A.moves_for, A.layout ? 2 : A.room ? 1 : 0,
+			                       A.export_room);
 		if (A.check)
 			return run_check(dir[0] ? dir : "(none)", A.out);
-		if (A.shot_path || A.export_out || A.roundtrip_out || A.tex_out)
+		if (A.shot_path || A.export_out || A.roundtrip_out || A.tex_out || A.layout_of)
 			fprintf(stderr, APP_EXE ": no game folder (use --game DIR)\n");
 		return 1;
 	}
 	if (A.check_model)
-		return run_check_model(dir, A.check_model, A.out, A.moves_for, A.room);
+		return run_check_model(dir, A.check_model, A.out, A.moves_for, A.layout ? 2 : A.room ? 1 : 0, A.export_room);
+	if (A.layout_of) {
+		char num[32];
+		const char *select = A.select_name;
+		if (!select && A.select >= 0) {
+			snprintf(num, sizeof num, "%d", A.select);
+			select = num;
+		}
+		return run_layout_of(dir, A.layout_of, select, A.all, A.skin, !A.no_props);
+	}
 	if (A.check)
 		return run_check(dir, A.out);
 	if (A.tex_out) {
@@ -783,7 +830,8 @@ int main(int argc, char **argv)
 	if (A.shot_path && A.shot_tab == TAB_3D) {
 		char why[1200] = "";
 		if (A.model) {
-			if (!tab3d_file_shot(A.model, A.base_given ? A.base : 0, A.model_scale, A.room, why, sizeof why)) {
+			if (!tab3d_file_shot(A.model, A.base_given ? A.base : 0, A.model_scale, A.layout ? 2 : A.room ? 1 : 0, why,
+			                     sizeof why)) {
 				fprintf(stderr, APP_EXE ": %s\n", why);
 				return 1;
 			}
@@ -802,7 +850,7 @@ int main(int argc, char **argv)
 			tab3d_select(A.select);
 		}
 		struct shot3d s = { A.motion, A.frame, A.frame_given, A.fight, A.fight_camera, A.walk, A.bones, A.tries, A.ntries,
-		                    A.room, A.map_camera };
+		                    A.room || A.layout, A.map_camera, A.skin };
 		if (!tab3d_shot(&s, why, sizeof why)) {
 			fprintf(stderr, APP_EXE ": %s\n", why);
 			return 1;

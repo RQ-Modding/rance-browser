@@ -35,12 +35,13 @@ struct rb3d_uv_counts {
 };
 bool rb3d_view_uv_check(struct rb3d_view *v, struct rb3d_uv_counts *c, char *why, size_t n);
 
-/* The round trip's one camera: view dst frames the box src's motion fills (set_motion_box), as each
- * view would frame its own, made from the points of its own POL (rb3d.c). */
-void rb3d_view_share_box(struct rb3d_view *dst, const struct rb3d_view *src);
-
 /* RGBA pixels, top row first, as a PNG at path (UTF-8) (rb3d_export.c); false when it does not write. */
 #include <stdint.h>
 bool rb3d_png_write(const char *path, const uint8_t *rgba, int w, int h);
+/* The same as a PNG in memory: *out (free it) of *size bytes; false when it does not encode. */
+bool rb3d_png_bytes(const uint8_t *rgba, int w, int h, uint8_t **out, size_t *size);
+/* size bytes written as the file at path (UTF-8): as path.part, which takes path's name once whole, so
+ * a write that fails leaves an earlier file as it was. False with a message in err. */
+bool rb3d_write_whole(const char *path, const uint8_t *data, size_t size, char *err, size_t n);
 
 #endif /* RB3D_PRIVATE_H */

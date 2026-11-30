@@ -120,8 +120,8 @@ motion as an animation, a room's walk mesh as an object of its own, and what glT
 properties named `rq_*`. RQ MOD's guide
 [Game models in Blender](https://rq-modding.github.io/rq-modding-docs/guide/game-models) opens one.
 
-**Open a model file (.glb, .gltf)...**, at the top of the list, or a file dropped on the window,
-shows a model of a mod's own as RQ MOD draws it: read by a copy of RQ MOD's reader and drawn by its
+**Open a model or room file (.glb, .gltf, .json)...**, at the top of the list, or a file dropped on
+the window, shows a model of a mod's own as RQ MOD draws it: read by a copy of RQ MOD's reader and drawn by its
 renderer, with every animation of the file. On the right, what RQ MOD says of the file: each error in
 red (RQ MOD refuses the file, and says why and where) and each note in grey (it loads, with something
 left out, such as a shape key or a metallic picture the game has no use for), then what the model
@@ -145,7 +145,27 @@ mouse names the cell under it. On the right: what RQ MOD says of the room, its w
 cells and each marker's cell, then the `rq.dungeon.room` line and an area of a quest's map on the
 room. A game room gives the line of an area on it, when a mod's quest map takes it: a stock room's
 `tileset` and `room`, or a fixed map's `fixed`. RQ MOD's guide
-[A room of your own](https://rq-modding.github.io/rq-modding-docs/guide/new-quests#a-room-of-your-own) makes one.
+[A room of your own](https://rq-modding.github.io/rq-modding-docs/guide/mod-rooms) makes one.
+
+A room's layout of cells (RQ MOD's `rq.dungeon.room` with a `layout`: a `.json` with `skin` and
+`cells`, as RQ Map Editor writes one) opens the same way, or **Read it as a layout** on the right: a
+copy of RQ MOD's builder builds it from your copy's pictures and props as RQ MOD builds it at its
+call, checks it as RQ MOD does, and draws the room with its cells, markers and Rance. On the right,
+RQ MOD's errors and notes, what the builder made (its skin, floor tiles, walls and top, props,
+heights, rough walls, water, cliffs) and the `rq.dungeon.room` line. **Export the room for Blender
+(.glb)...** writes the room it builds as a `.glb` with its walk mesh and its markers as empties
+(`start.N`, `exit.E`, `spot01`...), to model a room of your own on it in Blender: the file holds the
+game's own pictures from your copy, so it is for your own use, never for a mod's release (the file
+says so in its properties).
+
+A game room that is one of the stock rooms RQ MOD's skins are measured on (`mapE_news01` and the
+Castle's nine others, each tileset's ten) has **In RQ MOD's skins** on the right: **Beside it, built
+by RQ MOD** reads its cells as a layout (its floor cells from its walk mesh, each cell's floor tile,
+its torches, windows, doors, pillars, plants and posters on their walls) and draws the room RQ MOD
+builds from it beside the game's, by one camera. The list picks the skin (in another skin of the
+room's family it keeps its tiles and props, in any other its cells alone; a natural skin's rocks and
+trees are scattered by RQ MOD), and **Save the layout (.json)...** saves the layout to start a room
+of your own from in RQ Map Editor.
 
 The tab needs OpenGL 3.1; on a PC with less it says so, and the other tabs work. It shows when the
 game has Rance Quest's 3D files.
@@ -155,11 +175,15 @@ game has Rance Quest's 3D files.
 ```
 rance-browser [--game DIR] [--scale F] [FILE.aff|FILE.swf|FILE.glb|FILE.gltf]
 rance-browser --check [--game DIR] [--out FILE]
-rance-browser --check-model FILE [--game DIR] [--animations-for MODEL | --room] [--out FILE.json]
+rance-browser --check-model FILE [--game DIR] [--animations-for MODEL | --room | --layout]
+              [--export-room OUT.glb] [--out FILE.json]
 rance-browser --shot TAB FILE.png [--game DIR] [--select N|NAME] [--grid] [--frame N] [--file PATH]
               [--motion NAME] [--fight BG] [--fight-camera] [--walk] [--bones] [--size WxH] [--scale F]
               [--texture NAME=FILE.png[,...]]... [--colors NAME=H[,S[,L]]]... [--view-only]
-              [--model FILE [--base N|none] [--model-scale F] [--room] [--map-camera]]
+              [--model FILE [--base N|none] [--model-scale F] [--room | --layout] [--map-camera]]
+              [--skin NAME|own]
+rance-browser --layout-of OUT.json --select NAME [--skin NAME] [--no-props] [--game DIR]
+rance-browser --layout-of DIR --all [--skin NAME] [--no-props] [--game DIR]
 rance-browser --export OUT.glb --select NAME [--game DIR] [--texture NAME=FILE.png[,...]]...
               [--colors NAME=H[,S[,L]]]...
 rance-browser --export DIR (--select NAME | --kind KIND | --all) [--game DIR]
@@ -171,7 +195,7 @@ rance-browser --recolor FILE.png OUT.rgba HUE[,SATURATION[,LIGHTNESS]]
 ```
 
 - A `.aff` or `.swf` path opens that file in the Flash tab, a `.glb` or `.gltf` path that model in the
-  3D tab.
+  3D tab, a `.json` path that layout of cells.
 - `--check` opens every archive, decodes the first, middle and last picture of each group, reads
   every track's loop and every sound, the first, middle and last voice of each folder, checks every
   Flash file and plays it to its end, reads every 3D model and motion and draws each model through
@@ -190,6 +214,12 @@ rance-browser --recolor FILE.png OUT.rgba HUE[,SATURATION[,LIGHTNESS]]
   those the start reaches, each marker's cell, and the Lua line (with a start when the file has
   none); with the game found, the room is drawn from above with its cells and markers, then by the
   map's camera with Rance on the start. The exit code is 3 when RQ MOD would refuse the room.
+  With `--layout` (a `.json` is read so by itself) the file is a layout of cells, built and checked
+  as RQ MOD does for `rq.dungeon.room`'s `layout` (it takes the game), then read as a room: the lines
+  "as a layout" (`layout` in the JSON) say what the builder made. `--export-room OUT.glb` writes its
+  room for Blender with the game's pictures and its markers as empties, then reads the file back as
+  a room's file and compares it with the layout's room, its cells, walk mesh and markers, and both
+  drawn from above (exit 3 when they differ).
 - `--shot` draws one tab without a window and saves it: `cgs`, `flash`, `music`, `sounds`, `voices`,
   `3d`, `textures`, `pictures`, `dungeons` or `names`. In the Flash tab, `--select` also takes a file's name,
   `--frame` the frame to draw (from 1) and `--file` a file from disk. In the 3D tab, `--select` takes
@@ -209,7 +239,14 @@ rance-browser --recolor FILE.png OUT.rgba HUE[,SATURATION[,LIGHTNESS]]
   and `--model-scale` its size, as RQ MOD's line gives it. A room's file (one in a folder named
   `rooms` or with a walk mesh, or any with `--room`) is drawn with its cells, markers and Rance on
   its start: `--room` from above, north at the top, `--map-camera` by the game's camera on a quest's
-  map.
+  map; a layout (a `.json`, or any with `--layout`) is built and drawn so. `--skin NAME` with a stock
+  room of RQ MOD's skins draws its cells built in the skin NAME beside it (`own`: its own skin), and
+  `--view-only` then saves the two frames side by side.
+- `--layout-of OUT.json --select NAME` writes a stock room of RQ MOD's skins (`mapE_news01`) as a
+  layout of cells, as the 3D tab's **Save the layout** does: its floor cells, each cell's floor tile,
+  its props and a start on the floor cell nearest the middle, in its own skin or the one `--skin`
+  names (`--no-props` without its props). `--layout-of DIR --all` writes each of the 130 stock rooms
+  as `DIR\<folder>.json`, a line each on stdout.
 - `--export` saves a model as a `.glb` file, or a folder of them: `--kind` takes `chara`, `map`, `bg`
   or `etc` (or a list, `chara,map`) and `--all` takes every model, each written as
   `DIR\<Kind>\<folder>.glb`, with `DIR\export.json`: what each file holds and points of each model as

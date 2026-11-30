@@ -202,6 +202,11 @@ struct rq_glb *rb3d_open_moves(struct aar_archive *red, const struct rb3d_model 
                                const char *name, uint8_t *(*read)(void *ctx, const char *path, size_t *size),
                                void *ctx, struct rq_glb_report *report, char *why, size_t n);
 
+/* One camera for two views: view dst frames the box src's model fills (its motion's, a room's walk
+ * mesh's), as it would frame its own, until it loads another model (the round trip's, a game room and
+ * its layout side by side). */
+void rb3d_view_share_box(struct rb3d_view *dst, const struct rb3d_view *src);
+
 /* A room of a mod's own (a model read by rq_glb_open_room, loaded with rb3d_set_mod_model) with its
  * cells and markers, drawn over it by rb3d_draw's cells and marks: cells and height as
  * rq_glb_room_cells gives them (50 by 50, cells[x + 50 z]: RQ_GLB_CELL_OFF, _FLOOR or _REACHED) and
@@ -520,5 +525,71 @@ void rb3d_layout_game_drop(struct rq_layout_game *g);
  * takes it) is under the cell's centre, 0 elsewhere, x and z as rq.dungeon.grid counts them. The
  * floor cells, or -1 when the room has no model or no walk mesh. */
 int rb3d_room_cells(struct aar_archive *red, const char *folder, uint8_t *cells);
+
+/* The note a room exported for Blender carries (its asset's copyright and extras, its scene's
+ * extras), and the programs say when they write one. */
+#define RB3D_ROOM_EXPORT_NOTE "This file holds the game's own pictures, read from the player's copy of Rance " \
+	"Quest Magnum: for its maker's own use, to model a room on it in Blender, never in a mod's release."
+
+/* What an export of a layout's room wrote. */
+struct rb3d_room_export {
+	int pictures;            /* written as PNG */
+	int missing;             /* not made (the player's copy lacks them): left a pixel */
+	size_t picture_bytes;    /* the PNGs' */
+	int markers;             /* the empties */
+	size_t bytes;            /* the file's */
+	double ms;               /* the time to make it */
+};
+/* The room a layout built (r, a result RQ MOD takes; name its path from the mod's folder, as
+ * rb3d_layout_check had it) as a glTF file for Blender: the built room's meshes, its walk mesh
+ * ("collision") and its materials as RQ MOD reads them, with the pictures a load makes (the skin's
+ * and the props' from the player's copy, the light map made from the cells) written in as PNG; the
+ * layout's markers as empties named as a room's file names them (start.N, exit.E, spot01..., wide1...)
+ * on the floor of their cells; RB3D_ROOM_EXPORT_NOTE in the asset's copyright and extras (with
+ * rq_layout and rq_skin) and in the scene's extras. Read again as a room's file it is the same room
+ * with the same markers. generator names the program in the file. The file's bytes (free them), or
+ * NULL with a message in err; out (may be NULL) gets the counts. */
+uint8_t *rb3d_layout_export_bytes(const struct rb3d_layout_result *r, const char *name, const char *generator,
+                                  size_t *size, struct rb3d_room_export *out, char *err, size_t n);
+/* The same written at path (UTF-8) as path.part, which takes path's name once whole. */
+bool rb3d_layout_export(const struct rb3d_layout_result *r, const char *name, const char *path, const char *generator,
+                        struct rb3d_room_export *out, char *err, size_t n);
+
+/* The skin whose stock rooms a game room is one of (its model's path, "Data\\PolyData\\Map\\mapE_ew01":
+ * the skin's folder with news01 in the place of one of the ten stock rooms' names, ew01, ew02, ns01,
+ * ns02, news01 to news04, newsT01 and newsT02): its index for rq_layout_skin, or -1 for a room no skin
+ * builds. */
+int rb3d_room_skin(const char *path);
+
+/* What rb3d_room_layout read from a game room. */
+struct rb3d_room_read {
+	int skin;            /* the skin built (rq_layout_skin's index) */
+	int own;             /* the room's own skin, rb3d_room_skin's */
+	int floor;           /* floor cells */
+	int x0, z0, w, h;    /* the cells' box on the grid: the first column, the first row (south), its size */
+	int start_x, start_z;   /* the start it gives the layout: the floor cell nearest the box's middle */
+	int tiles;           /* floor cells whose tile is not the skin's default */
+	int unknown;         /* floor cells on a square no tile of the skin has (written as the default) */
+	int patches;         /* the Castle's carpet patches */
+	int crowded;         /* patches touching four others, given one of their characters (a layout has four) */
+	int props;           /* props written */
+	int missed;          /* copies of a prop's mesh with no wall behind them, left out */
+	int other;           /* the Building's other wall squares (not a prop's, not its plain wall) */
+	double ms;
+};
+
+/* A game room's cells as a layout of cells (rq.dungeon.room's layout) in skin (rq_layout_skin's index;
+ * -1 the room's own), as a creator would write the room: the floor cells from its walk mesh (each
+ * triangle on the cell under its middle), and in the room's own skin, or another of its family (the
+ * Castle; Malgrid's three; the Building), each cell's floor tile by the square of the skin's picture
+ * its floor takes (the Castle's carpet a nine-patch, each patch with a character of its own where two
+ * touch) and, when props is true, its props: each copy of a mesh the skin copies (a torch, a window, a
+ * door, a pillar, a plant, a poster) on the wall its box backs onto, and the Building's wall squares
+ * that are props. A natural skin's floor its default and its props scattered by the builder; another
+ * family's skin the cells alone. The layout's JSON text, its rows from north to south at "at", its
+ * start on the floor cell nearest the cells' middle facing north (RQ MOD takes no room without one), no
+ * other marker (free it); or NULL with a message in err. */
+char *rb3d_room_layout(struct aar_archive *red, const char *path, int skin, bool props, struct rb3d_room_read *out,
+                       char *err, size_t n);
 
 #endif /* RB3D_H */

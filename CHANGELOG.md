@@ -102,8 +102,50 @@ so, and the export's files kept whole through Blender.
   and the copy of RQ MOD's reader.
 - **The 3D library builds a room from a layout of cells** (RQ MOD 2.75.0's `rq.dungeon.room` with a
   `layout`) with a copy of RQ MOD's builder on the player's game files, and checks it as RQ MOD
-  checks one at its call (`rb3d_layout_check`), for RQ Map Editor, which takes the library. The
-  browser itself does not open a layout yet.
+  checks one at its call (`rb3d_layout_check`), for RQ Map Editor, which takes the library.
+- **A layout of cells opens in the 3D tab** (a `.json` with `skin` and `cells`; **Open a model or room
+  file (.glb, .gltf, .json)...**, a file dropped on the window, or its path on the command line;
+  **Read it as a layout** for a file of another name): built by the builder's copy from the player's
+  pictures and props and checked as `rq.dungeon.room` checks a layout, then read as a room, with
+  RQ MOD's errors and notes, the room drawn with its cells, markers and Rance, what the builder made
+  (**The layout**: the skin and its pictures, the floor cells and tiles, walls, top and triangles,
+  props, heights, rough walls, water, drops and stream, and its check's time) and the
+  `rq.dungeon.room` line with `layout`. **`--check-model FILE.json`** (or **`--layout`** for any file)
+  prints the same, "as a layout" (`layout` in the JSON), and draws the room; **`--shot 3d --model
+  FILE.json`** draws it.
+- **A layout's room exported for Blender:** **Export the room for Blender (.glb)...** on the right and
+  **`--check-model FILE.json --export-room OUT.glb`** write the room the builder makes with the game's
+  pictures read from the player's copy (as PNG in the file) and its markers as empties named as a
+  room's file names them (`start.N`, `exit.E`, `spot01`, `wide1`), so a creator can model a room of
+  their own on it in Blender and give it to `rq.dungeon.room`'s `file`. The file says it holds the
+  game's own pictures and is for its maker's own use, never for a mod's release (its asset's
+  `copyright` and `extras`, its scene's `extras`), and the program says so when it writes one.
+  `--export-room` reads the file back as a room's file and compares it with the layout's room (its
+  floor cells and those reached, heights, walk mesh, meshes, start, exits and spots) and both drawn
+  from above; on the 21 `news01` layouts of the 13 skins every one came back the same, pixel for
+  pixel, and each taken by Blender 5.2.4 and 4.2.23 and exported again (4.2 leaves out the light
+  map, as its importer does for a second picture it does not use). The 3D library gives it as
+  `rb3d_layout_export` and `rb3d_layout_export_bytes`, and the reader's copy gives a picture's
+  pixels decoded as RQ MOD draws them (`rq_glb_image`, copied from RQ MOD).
+- **The game's stock rooms beside their layouts:** a stock room of RQ MOD's skins (each tileset's ten:
+  `mapE_news01` and the Castle's nine others, Malgrid's, the Building's, the Cave's...) has **In
+  RQ MOD's skins** on the right. **Beside it, built by RQ MOD** reads the room as a layout of cells
+  (`rb3d_room_layout`: its floor cells from its walk mesh, each triangle on the cell under its middle;
+  in its own skin or another of its family each cell's floor tile by the square of the skin's picture
+  its floor takes, the Castle's carpet as patches, its torches, windows, doors, pillars, plants and
+  posters on the walls their boxes back onto, the Building's doors, shutters and graffiti from its
+  wall squares; a natural skin's floor its default, its rocks and trees scattered by RQ MOD; in a skin
+  of another family the cells alone; a start on the floor cell nearest the middle) and draws the
+  room RQ MOD builds from it beside the game's, by one camera (`rb3d_view_share_box`, now in the
+  library's header). The list takes any of the 13 skins, **With its props** leaves them out, and
+  **Save the layout (.json)...** saves it to start a room from. **`--shot 3d --select ROOM --skin
+  NAME|own`** draws the two, `--view-only` saving the two frames side by side, and **`--layout-of`**
+  writes a room's layout (`OUT.json --select NAME`) or each of the 130 (`DIR --all`), `--no-props`
+  without its props. On the 130 stock rooms the layouts are the Test Lab's, cell for cell, tile for
+  tile and prop for prop. Costs: a room read in 1.0 to 5.2 ms and built and checked in 2.3 to 9.7 ms
+  (each skin's `news01`), then loaded in the second view, when it is
+  picked; while it is shown, a second view of the first's size drawn each frame; nothing when it is
+  off.
 - **The room view is the 3D library's** (`rb3d_view_room_load`, `rb3d_view_room_show`), so RQ Map
   Editor draws a room as the 3D tab does: the room loaded as RQ MOD loads a mod's room, its cells
   and markers over it, and Rance on the start. For a program that builds a room again after each

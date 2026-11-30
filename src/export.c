@@ -130,6 +130,18 @@ int run_texture_file(const char *dir, const char *select, const char *name, cons
 	return 1;
 }
 
+int run_layout_of(const char *dir, const char *out, const char *select, bool all, const char *skin, bool props)
+{
+	(void)dir;
+	(void)out;
+	(void)select;
+	(void)all;
+	(void)skin;
+	(void)props;
+	fprintf(stderr, APP_EXE ": --layout-of: this build has no 3D view\n");
+	return 1;
+}
+
 int run_roundtrip(const char *dir, const struct export_args *a)
 {
 	(void)dir;
@@ -142,6 +154,7 @@ int run_roundtrip(const char *dir, const struct export_args *a)
 
 #include <SDL.h>
 #include "rb3d.h"
+#include "rq_layout.h"
 
 #define GENERATOR APP_NAME " " BROWSER_VERSION
 
@@ -616,6 +629,85 @@ int run_texture_file(const char *dir, const char *select, const char *name, cons
 	printf("%dx%d\n", w, h);
 	fflush(stdout);
 	return 0;
+}
+
+/* One room's layout written to path, with its line on stdout; false with the reason on stderr. */
+static bool layout_of_one(const struct rb3d_model *m, const char *path, int skin, bool props)
+{
+	char why[1200] = "";
+	struct rb3d_room_read rd;
+	char *text = rb3d_room_layout(G.h.red, m->path, skin, props, &rd, why, sizeof why);
+	if (!text) {
+		fprintf(stderr, APP_EXE ": %s: %s\n", m->folder, why);
+		return false;
+	}
+	FILE *f = file_open_utf8(path, "wb");
+	bool ok = f && fwrite(text, 1, strlen(text), f) == strlen(text);
+	if (f && fclose(f))
+		ok = false;
+	free(text);
+	if (!ok) {
+		fprintf(stderr, APP_EXE ": could not write %s\n", path);
+		return false;
+	}
+	printf("LAYOUT %s: %s (its own %s), %d floor cells, %d by %d at %d,%d, %d tiled, %d carpet patches (%d crowded), "
+	       "%d squares no tile has, %d props, %d copies on no wall, %d other wall squares, %.2f ms\n", m->folder,
+	       rq_layout_skin_name(rd.skin), rd.own >= 0 ? rq_layout_skin_name(rd.own) : "none", rd.floor, rd.w, rd.h, rd.x0,
+	       rd.z0 + rd.h - 1, rd.tiles, rd.patches, rd.crowded, rd.unknown, rd.props, rd.missed, rd.other, rd.ms);
+	fflush(stdout);
+	return true;
+}
+
+int run_layout_of(const char *dir, const char *out, const char *select, bool all, const char *skin, bool props)
+{
+	int sk = -1;
+	if (skin) {
+		for (int i = 0; rq_layout_skin_name(i) && sk < 0; i++)
+			if (!strcmp(rq_layout_skin_name(i), skin))
+				sk = i;
+		if (sk < 0) {
+			fprintf(stderr, APP_EXE ": --skin %s: RQ MOD has no skin of that name\n", skin);
+			return 2;
+		}
+	}
+	if (!!select == all || (select && !ends_with(out, ".json")) || (all && ends_with(out, ".json"))) {
+		fprintf(stderr, APP_EXE ": --layout-of FILE.json takes --select NAME, --layout-of DIR takes --all\n");
+		return 2;
+	}
+	if (!game_open(dir)) {
+		fprintf(stderr, APP_EXE ": could not open the game in %s: %s\n", dir, G.errors);
+		return 1;
+	}
+	static struct rb3d_list l;
+	if (!G.h.red || !rb3d_list_read(G.h.red, G.dir, NULL, 0, &l)) {
+		fprintf(stderr, APP_EXE ": %s has no 3D models\n", G.title);
+		return 1;
+	}
+	if (select) {
+		int sel = find_model(&l, select);
+		if (sel < 0) {
+			fprintf(stderr, APP_EXE ": %s has no 3D model named %s\n", G.title, select);
+			return 1;
+		}
+		return layout_of_one(&l.m[sel], out, sk, props) ? 0 : 1;
+	}
+	if (!make_dirs(out)) {
+		fprintf(stderr, APP_EXE ": could not make the folder %s\n", out);
+		return 1;
+	}
+	int done = 0, failed = 0;
+	for (int i = 0; i < l.n; i++) {
+		if (l.m[i].kind != RB3D_MAP || rb3d_room_skin(l.m[i].path) < 0)
+			continue;
+		char path[1600];
+		snprintf(path, sizeof path, "%s\\%s.json", out, l.m[i].folder);
+		if (layout_of_one(&l.m[i], path, sk, props))
+			done++;
+		else
+			failed++;
+	}
+	printf("%d %s written, %d failed\n", done, done == 1 ? "layout" : "layouts", failed);
+	return failed || !done ? 1 : 0;
 }
 
 #endif

@@ -65,6 +65,11 @@ int run_roundtrip(const char *dir, const struct export_args *a);
 /* --uv-map NAME OUT.png or --save-texture NAME OUT.png (uv false: the game's picture) of the model
  * select names (a folder, or Kind/folder), no window. 0, or 1 with the reason on stderr. */
 int run_texture_file(const char *dir, const char *select, const char *name, const char *out, bool uv);
+/* --layout-of OUT: a game room as a layout of cells (rb3d_room_layout), the room select names in OUT
+ * (a .json), or with all each of the skins' stock rooms in the folder OUT as <folder>.json; skin a
+ * skin's name (NULL: each room's own), props false leaving its props out. 0, or 1 with the reason on
+ * stderr; a line a room on stdout. */
+int run_layout_of(const char *dir, const char *out, const char *select, bool all, const char *skin, bool props);
 
 /* ---- Windows: dialogs, paths, settings (win.c) ---- */
 
@@ -162,6 +167,8 @@ struct shot3d {
 	int ntries;
 	bool room;            /* --room: a room's file seen from above, north at the top */
 	bool map_camera;      /* --map-camera: a room's file by the game's camera on a quest's map */
+	const char *skin;     /* --skin NAME: a game's stock room with its cells built in one of RQ MOD's skins
+	                       * beside it ("own": the room's own skin) */
 };
 /* Checked against the model picked; false with a message. */
 bool tab3d_shot(const struct shot3d *s, char *err, size_t n);
@@ -185,15 +192,17 @@ struct thumb *tab3d_model_pic(int model, int px);
 void tab3d_pics_make(void);                /* draws pictures asked for, about 12 ms of them a call */
 bool tab3d_pics_idle(void);                /* none asked and not yet drawn */
 void tab3d_open_model(int model);          /* the 3D tab on the model, with its entry's motions */
-/* A model of a mod's own, from its glTF file (UTF-8 path), opened in the 3D tab in the place of the
- * one open before; false (a message in the status line) without the 3D view. */
+/* A model of a mod's own, from its glTF file (UTF-8 path), or a room's layout of cells, opened in the
+ * 3D tab in the place of the one open before; false (a message in the status line) without the 3D
+ * view. */
 bool tab3d_open_file(const char *path);
 /* --shot 3d's --model, before tab3d_shot: the file at path opened in the 3D tab, base the game model
  * (100001...) whose attack effects and shadow it takes, beside it in a fight (0: the Cockroach's,
- * -1: none beside it), scale the size its Lua line gives (0: 1); room (--room) read as a room's file,
- * else as the tab reads a file (a room when it is one). False with a message: the file does not
- * read, RQ MOD refuses it, or the base is no monster's model. */
-bool tab3d_file_shot(const char *path, int base, float scale, bool room, char *err, size_t n);
+ * -1: none beside it), scale the size its Lua line gives (0: 1); room 1 (--room) read as a room's
+ * file (a layout when mod_model_is_layout), 2 (--layout) as a layout, 0 as the tab reads a file (a
+ * layout or a room when it is one). False with a message: the file does not read, RQ MOD refuses it,
+ * or the base is no monster's model. */
+bool tab3d_file_shot(const char *path, int base, float scale, int room, char *err, size_t n);
 
 /* ---- a model of a mod's own (mod_model.c, with the 3D view) ---- */
 
@@ -218,6 +227,7 @@ struct mod_problem {
 
 /* A glTF file read and checked as RQ MOD reads a mod's model, by the copy of its reader. */
 struct rq_glb;
+struct rb3d_layout_result;
 struct mod_model {
 	char *path;               /* UTF-8, as opened */
 	char *name;               /* its file's name: slime.glb */
@@ -255,6 +265,12 @@ struct mod_model {
 	                             cell nearest the middle of the floor), and the view's reach is from it */
 	int start_x, start_z;
 	int given_errors;         /* with that start: RQ MOD's errors for the call the line makes */
+	/* a layout of cells (mod_model_open_layout), built and checked as rq.dungeon.room's layout by the
+	 * copy of RQ MOD's builder on the game's files: room is true, glb the room it built, its markers
+	 * the layout's */
+	bool layout;
+	bool json;                /* the file's text is JSON (a layout, a .gltf) */
+	struct rb3d_layout_result *built;   /* the builder's result, which owns glb; NULL for a glTF file */
 };
 /* The path the 3D view loads a mod's room from: RQ MOD's mark for one, under the rooms' folder (the
  * 3D library's RB3D_MOD_ROOM_PATH). */
@@ -275,9 +291,21 @@ bool mod_model_open_moves(const char *path, struct aar_archive *red, const struc
 /* The same as rq.dungeon.room reads a room's file: its walk mesh required, its markers read from its
  * empties and checked as the call checks them. */
 bool mod_model_open_room(const char *path, struct mod_model *out, char *why, size_t n);
-/* As the 3D tab reads a file: as a room when room is 1, as a model when 0; -1 by the file: a room
- * when it is in a folder named rooms, when its read as a room takes it, or when that read refuses
- * its walk mesh while a model's read takes the file; else a model. */
+/* A layout of cells (rq.dungeon.room's layout), built and checked as RQ MOD builds and checks one at
+ * the call, by the copy of its builder on the game open (G.h.red; false with why without one): its
+ * problems in RQ MOD's words, the room it built as glb, the layout's markers. */
+bool mod_model_open_layout(const char *path, struct mod_model *out, char *why, size_t n);
+/* Whether the 3D tab reads the file as a layout by itself: its name ends in .json, or it is a JSON
+ * object with the keys skin and cells (and no asset, a .gltf's). */
+bool mod_model_is_layout(const char *path);
+/* The builder's calls on the game's archive with its pictures kept (rb3d_layout_game_kept), for every
+ * layout the program builds; NULL with no archive. */
+struct rq_layout_game;
+const struct rq_layout_game *mod_model_layout_game(void);
+/* As the 3D tab reads a file: as a layout when room is 2; as a glTF room when 1; as a glTF model when
+ * 0; -1 by the file: a layout when mod_model_is_layout, a room when it is in a folder named rooms,
+ * when its read as a room takes it, or when that read refuses its walk mesh while a model's read takes
+ * the file; else a model. */
 bool mod_model_open_auto(const char *path, int room, struct mod_model *out, char *why, size_t n);
 /* A room's markers as the view and the lines take them: the file's, with the lines' start when the
  * file has none (start_given); out's spots and wide spots are the file's, not to be freed. False for a
@@ -308,9 +336,16 @@ void mod_model_figure_line(const struct mod_model *m, char *out, size_t n);
  * is printed (out_path: also as JSON); with a game folder (dir, may be NULL), also loaded by the 3D
  * view and each animation played and drawn through every frame. room (--room): read as RQ MOD reads
  * a room's file (rq.dungeon.room), its walk mesh, floor and markers printed, and drawn with its cells
- * and markers from above and by the map's camera. 0 when RQ MOD takes it, 3 when it refuses it (or
- * the view could not draw what the reader took), 1 when it could not be checked. */
-int run_check_model(const char *dir, const char *file, const char *out_path, const char *moves_for, bool room);
+ * and markers from above and by the map's camera. room: 0 by the file (a layout when
+ * mod_model_is_layout, else a model), 1 as a room (--room; a layout when mod_model_is_layout), 2 as a
+ * layout (--layout): built and checked as
+ * rq.dungeon.room's layout (it takes the game: its skin is in its files), then printed and drawn as a
+ * room. export_room (may be NULL): a layout's room written there for Blender (rb3d_layout_export)
+ * and read back as a room's file, its floor, markers and drawing compared with the layout's. 0 when
+ * RQ MOD takes it, 3 when it refuses it (or the view could not draw what the reader took, or the
+ * export read back differs), 1 when it could not be checked. */
+int run_check_model(const char *dir, const char *file, const char *out_path, const char *moves_for, int room,
+                    const char *export_room);
 
 /* A batch save, a few files per frame with a progress window (tab_pictures.c). */
 typedef bool (*batch_fn)(int i, const char *dir);

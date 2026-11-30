@@ -14,6 +14,7 @@
  *       markers, the Lua line; with the game's folder drawn with its cells and markers from above and
  *       by the map's camera with Rance at the start. Exit 0 when RQ MOD takes it, 3 when it refuses it,
  *       1 when it could not be checked, 2 for a command line that does not make sense. */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -47,6 +48,68 @@ void mod_model_id(const struct mod_model *m, char *out, size_t n)
 		snprintf(out, n, "model");
 }
 
+static bool name_ends(const char *path, const char *end)
+{
+	size_t a = strlen(path), b = strlen(end);
+	return a >= b && !strcasecmp(path + a - b, end);
+}
+
+/* Whether the file's text is JSON: its first byte past blanks a {. */
+static bool json_text(const char *path)
+{
+	FILE *f = file_open_utf8(path, "rb");
+	if (!f)
+		return false;
+	int c;
+	do
+		c = fgetc(f);
+	while (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == 0xEF || c == 0xBB || c == 0xBF);
+	fclose(f);
+	return c == '{';
+}
+
+/* The whole file (UTF-8 path) with a 0 after it, when it holds at most max bytes; NULL else. */
+static char *read_whole(const char *path, size_t max, size_t *size)
+{
+	FILE *f = file_open_utf8(path, "rb");
+	if (!f)
+		return NULL;
+	char *data = NULL;
+	long long len = -1;
+	if (!_fseeki64(f, 0, SEEK_END))
+		len = _ftelli64(f);
+	if (len >= 0 && (unsigned long long)len <= max && !_fseeki64(f, 0, SEEK_SET)) {
+		data = xmalloc((size_t)len + 1);
+		if (fread(data, 1, (size_t)len, f) != (size_t)len) {
+			free(data);
+			data = NULL;
+		} else {
+			data[len] = 0;
+			*size = (size_t)len;
+		}
+	}
+	fclose(f);
+	return data;
+}
+
+bool mod_model_is_layout(const char *path)
+{
+	if (name_ends(path, ".json"))
+		return true;
+	if (name_ends(path, ".glb") || name_ends(path, ".gltf") || !json_text(path))
+		return false;
+	size_t size = 0;
+	char *text = read_whole(path, 1024 * 1024, &size);
+	if (!text)
+		return false;
+	cJSON *j = cJSON_Parse(text);
+	bool yes = cJSON_IsObject(j) && cJSON_GetObjectItemCaseSensitive(j, "skin") &&
+	           cJSON_GetObjectItemCaseSensitive(j, "cells") && !cJSON_GetObjectItemCaseSensitive(j, "asset");
+	cJSON_Delete(j);
+	free(text);
+	return yes;
+}
+
 #ifndef RB_3D
 
 bool mod_model_open(const char *path, struct mod_model *out, char *why, size_t n)
@@ -55,6 +118,11 @@ bool mod_model_open(const char *path, struct mod_model *out, char *why, size_t n
 	memset(out, 0, sizeof *out);
 	snprintf(why, n, "this build has no 3D view");
 	return false;
+}
+
+bool mod_model_open_layout(const char *path, struct mod_model *out, char *why, size_t n)
+{
+	return mod_model_open(path, out, why, n);
 }
 
 bool mod_model_open_room(const char *path, struct mod_model *out, char *why, size_t n)
@@ -120,13 +188,15 @@ bool mod_model_open_moves(const char *path, struct aar_archive *red, const struc
 	return mod_model_open(path, out, why, n);
 }
 
-int run_check_model(const char *dir, const char *file, const char *out_path, const char *moves_for, bool room)
+int run_check_model(const char *dir, const char *file, const char *out_path, const char *moves_for, int room,
+                    const char *export_room)
 {
 	(void)dir;
 	(void)file;
 	(void)out_path;
 	(void)moves_for;
 	(void)room;
+	(void)export_room;
 	fprintf(stderr, APP_EXE ": --check-model: this build has no 3D view\n");
 	return 1;
 }
@@ -137,6 +207,7 @@ int run_check_model(const char *dir, const char *file, const char *out_path, con
 
 #include "rb3d.h"
 #include "rq_glb.h"
+#include "rq_layout.h"
 
 /* ---- reading ---- */
 
@@ -244,6 +315,8 @@ static void read_room(struct mod_model *out)
 	}
 }
 
+static void take_info(struct mod_model *out);
+
 static bool open_model(const char *path, struct aar_archive *red, const struct rb3d_model *game, bool room,
                        struct mod_model *out, char *why, size_t n)
 {
@@ -278,6 +351,7 @@ static bool open_model(const char *path, struct aar_archive *red, const struct r
 		return false;
 	}
 	out->path = xstrdup(path);
+	out->json = json_text(path);
 	const char *s0 = strrchr(path, '/'), *s1 = strrchr(path, '\\');
 	const char *slash = s0 > s1 ? s0 : s1;
 	out->name = xstrdup(slash ? slash + 1 : path);
@@ -334,6 +408,15 @@ static bool open_model(const char *path, struct aar_archive *red, const struct r
 	rq_glb_report_free(&rep);
 	if (!out->glb)
 		return true;
+	take_info(out);
+	if (room)
+		read_room(out);
+	return true;
+}
+
+/* What the file the reader took is: its counts, its animations, the one each moment plays. */
+static void take_info(struct mod_model *out)
+{
 	struct rq_glb_info info;
 	rq_glb_info(out->glb, &info);
 	out->bones = info.bones;
@@ -358,9 +441,6 @@ static bool open_model(const char *path, struct aar_archive *red, const struct r
 	for (int k = 0; k < MOMENT_COUNT; k++)
 		out->moment[k] = rq_glb_animation_for(out->glb, moments[k].game, &out->others[k]);
 	out->walk = rq_glb_animation_for(out->glb, "aruki", &out->walk_others);
-	if (room)
-		read_room(out);
-	return true;
 }
 
 bool mod_model_open(const char *path, struct mod_model *out, char *why, size_t n)
@@ -377,6 +457,110 @@ bool mod_model_open_moves(const char *path, struct aar_archive *red, const struc
 bool mod_model_open_room(const char *path, struct mod_model *out, char *why, size_t n)
 {
 	return open_model(path, NULL, NULL, true, out, why, n);
+}
+
+/* ---- a layout of cells ---- */
+
+/* The builder's calls on the game open, its pictures kept (decoded at a room's first load, a copy at
+ * each load after): a room built, and a view that loads it, keep a pointer to the calls, so they live
+ * as long as the program. */
+const struct rq_layout_game *mod_model_layout_game(void)
+{
+	static struct rq_layout_game game;
+	static struct aar_archive *red;
+	if (!G.h.red)
+		return NULL;
+	if (red != G.h.red) {
+		rb3d_layout_game_kept(G.h.red, &game);
+		red = G.h.red;
+	}
+	return &game;
+}
+
+/* The name a mod gives the layout in rq.dungeon.room's layout, from its folder: rooms/crypt.json. */
+static void layout_name(const struct mod_model *m, char *out, size_t n)
+{
+	snprintf(out, n, "rooms/%s", m->name ? m->name : "layout.json");
+}
+
+bool mod_model_open_layout(const char *path, struct mod_model *out, char *why, size_t n)
+{
+	memset(out, 0, sizeof *out);
+	for (int k = 0; k < MOMENT_COUNT; k++)
+		out->moment[k] = -1;
+	out->walk = -1;
+	out->room = out->layout = true;
+	if (!G.h.red) {
+		snprintf(why, n, "%s: a layout is built from the game's files (its skin's pictures and props): open it with "
+		         "Rance Quest Magnum's folder", path);
+		return false;
+	}
+	out->stamp = win_file_stamp(path);
+	if (!out->stamp) {
+		snprintf(why, n, "%s: no such file", path);
+		return false;
+	}
+	FILE *f = file_open_utf8(path, "rb");
+	long long len = -1;
+	if (f && !_fseeki64(f, 0, SEEK_END))
+		len = _ftelli64(f);
+	if (f)
+		fclose(f);
+	if (len < 0) {
+		snprintf(why, n, "%s: the file does not read", path);
+		return false;
+	}
+	out->path = xstrdup(path);
+	out->json = true;
+	const char *s0 = strrchr(path, '/'), *s1 = strrchr(path, '\\');
+	const char *slash = s0 > s1 ? s0 : s1;
+	out->name = xstrdup(slash ? slash + 1 : path);
+	const char *dot = strrchr(out->name, '.');
+	out->stem = xstrdup(out->name);
+	if (dot && dot != out->name)
+		out->stem[dot - out->name] = 0;
+	out->bytes = (size_t)len;
+	if (len > (long long)RQ_GLB_MAX_FILE) {
+		/* RQ MOD reads no more of a mod's file */
+		char text[200];
+		snprintf(text, sizeof text, "the file is %.1f MB: the most is %u MB", (double)len / 1048576.0,
+		         RQ_GLB_MAX_FILE / 1048576u);
+		add_problem(out, true, text);
+		return true;
+	}
+	size_t size = 0;
+	char *data = read_whole(path, RQ_GLB_MAX_FILE, &size);
+	if (!data) {
+		mod_model_free(out);
+		snprintf(why, n, "%s: the file does not read", path);
+		return false;
+	}
+	char rel[700];
+	layout_name(out, rel, sizeof rel);
+	out->built = xcalloc(1, sizeof *out->built);
+	rb3d_layout_check_with(G.h.red, mod_model_layout_game(), data, size, rel, out->built);
+	free(data);
+	for (int i = 0; i < out->built->nproblems; i++)
+		add_problem(out, out->built->problems[i].error, out->built->problems[i].text);
+	out->glb = out->built->glb;
+	if (!out->glb)
+		return true;
+	take_info(out);
+	struct rq_glb_info info;
+	rq_glb_info(out->glb, &info);
+	out->walk_triangles = info.walk_triangles;
+	out->walk_points = info.walk_points;
+	out->walk_joined = info.walk_joined;
+	out->walk_dropped = info.walk_dropped;
+	const int N = ROOM_CELLS;
+	out->cells = xmalloc(N * N);
+	out->heights = xmalloc(N * N * sizeof *out->heights);
+	rq_glb_room_cells(out->glb, rq_layout_marks(out->built->layout), out->cells, out->heights);
+	for (int i = 0; i < N * N; i++) {
+		out->floor += out->cells[i] != RQ_GLB_CELL_OFF;
+		out->reached += out->cells[i] == RQ_GLB_CELL_REACHED;
+	}
+	return true;
 }
 
 /* Whether the file is in a folder named rooms (any case), where a mod keeps its rooms. */
@@ -396,6 +580,8 @@ static bool in_rooms_folder(const char *path)
 
 bool mod_model_open_auto(const char *path, int room, struct mod_model *out, char *why, size_t n)
 {
+	if (room == 2 || (room < 0 && mod_model_is_layout(path)))
+		return mod_model_open_layout(path, out, why, n);
 	if (room == 0)
 		return mod_model_open(path, out, why, n);
 	if (room == 1 || in_rooms_folder(path))
@@ -420,6 +606,12 @@ bool mod_model_open_auto(const char *path, int room, struct mod_model *out, char
 
 bool mod_model_room_marks(const struct mod_model *m, struct rq_glb_marks *out)
 {
+	if (m->layout) {
+		if (!m->built || !m->built->layout || !m->glb)
+			return false;
+		*out = *rq_layout_marks(m->built->layout);
+		return true;
+	}
 	const struct rq_glb_marks *f = m->room && m->glb ? rq_glb_room_marks(m->glb) : NULL;
 	if (!f)
 		return false;
@@ -439,6 +631,12 @@ void mod_model_free(struct mod_model *m)
 {
 	if (!m)
 		return;
+	if (m->built) {
+		/* the builder's result owns the room it built */
+		m->glb = NULL;
+		rb3d_layout_result_free(m->built);
+		free(m->built);
+	}
 	rq_glb_free(m->glb);
 	for (int i = 0; i < m->nproblems; i++)
 		free(m->problems[i].text);
@@ -623,6 +821,10 @@ void mod_model_room_line(const struct mod_model *m, char *out, size_t n)
 	char id[128], file[700], extra[200] = "";
 	mod_model_id(m, id, sizeof id);
 	lua_text(m->name, file, sizeof file);
+	if (m->layout) {
+		snprintf(out, n, LUA_DUNGEON_LAYOUT, id, file);
+		return;
+	}
 	if (m->start_given)
 		snprintf(extra, sizeof extra, LUA_ROOM_START, m->start_x, m->start_z, 'S');
 	snprintf(out, n, LUA_DUNGEON_ROOM, id, file, extra);
@@ -632,7 +834,8 @@ void mod_model_area_line(const struct mod_model *m, char *out, size_t n)
 {
 	char id[128], exits[8] = "", extra[64] = "", area[400];
 	mod_model_id(m, id, sizeof id);
-	const struct rq_glb_marks *f = m->glb ? rq_glb_room_marks(m->glb) : NULL;
+	struct rq_glb_marks marks;
+	const struct rq_glb_marks *f = mod_model_room_marks(m, &marks) ? &marks : NULL;
 	static const char sides[4] = { 'N', 'S', 'E', 'W' };
 	int len = 0;
 	for (int s = 0; f && s < 4; s++)
@@ -776,13 +979,71 @@ static const char *fight_background(const struct rb3d_list *l)
 	return k >= 0 ? l->m[k].path : NULL;
 }
 
-/* The drawing, with the game's archive (opened here unless an animations file's check opened it):
- * false with what failed in err (a fault of the reader, which took a file the engine cannot draw), or
- * with why the view could not run in skipped. An animations file is drawn on its game model, as
- * RQ MOD loads the model with it. */
-static bool check_drawing(const char *dir, struct mod_model *m, cJSON *o, char *err, size_t n, char *skipped, size_t sn)
+/* A layout's room and its export for Blender read back (back), drawn from above by one camera with
+ * their light, nothing over them: the pixels that differ go into o. False with err when one does not
+ * load or draw. The view is left with the export. */
+static bool compare_export(struct rb3d_view *v, const struct mod_model *m, const struct mod_model *back, cJSON *o,
+                           char *err, size_t n)
 {
-	if (!m->game_path && !game_open(dir)) {
+	if (!rb3d_view_resize(v, 384, 384, err, n))
+		return false;
+	struct rb3d_draw d;
+	rb3d_draw_default(&d, RB3D_MAP);
+	d.yaw = 0;
+	d.pitch = -90;
+	d.back = RB3D_BACK_BLACK;
+	uint8_t *px[2] = { NULL, NULL };
+	int w[2] = { 0, 0 }, h[2] = { 0, 0 };
+	const struct mod_model *two[2] = { m, back };
+	bool ok = true;
+	for (int k = 0; k < 2 && ok; k++) {
+		rb3d_set_mod_model(MOD_ROOM_PATH, two[k]->glb);
+		ok = rb3d_view_load(v, MOD_ROOM_PATH, err, n) && rb3d_view_draw(v, 0, &d, err, n) &&
+		     (px[k] = rb3d_view_rgba(v, &w[k], &h[k])) != NULL;
+		if (ok && !px[k])
+			snprintf(err, n, "the view's picture could not be read");
+	}
+	if (ok && (w[0] != w[1] || h[0] != h[1])) {
+		snprintf(err, n, "the two drawings are of different sizes");
+		ok = false;
+	}
+	if (ok) {
+		long differ = 0, drawn = 0;
+		int most = 0;
+		double sum = 0;
+		for (long i = 0; i < (long)w[0] * h[0]; i++) {
+			const uint8_t *a = px[0] + i * 4, *b = px[1] + i * 4;
+			int dmax = 0;
+			for (int c = 0; c < 3; c++) {
+				int dd = abs((int)a[c] - (int)b[c]);
+				dmax = dd > dmax ? dd : dmax;
+				sum += dd;
+			}
+			drawn += a[0] || a[1] || a[2];
+			differ += dmax > 8;
+			most = dmax > most ? dmax : most;
+		}
+		cJSON *c = cJSON_AddObjectToObject(o, "drawn");
+		cJSON_AddNumberToObject(c, "pixels", (double)w[0] * h[0]);
+		cJSON_AddNumberToObject(c, "lit", (double)drawn);
+		cJSON_AddNumberToObject(c, "differ", (double)differ);
+		cJSON_AddNumberToObject(c, "largest", most);
+		cJSON_AddNumberToObject(c, "mean", sum / (3.0 * w[0] * h[0]));
+	}
+	free(px[0]);
+	free(px[1]);
+	return ok;
+}
+
+/* The drawing, with the game's archive (opened here unless an animations file's or a layout's check
+ * opened it): false with what failed in err (a fault of the reader, which took a file the engine
+ * cannot draw), or with why the view could not run in skipped. An animations file is drawn on its game
+ * model, as RQ MOD loads the model with it; a layout's export read back (back, may be NULL) is drawn
+ * beside the layout's room into eo. */
+static bool check_drawing(const char *dir, struct mod_model *m, const struct mod_model *back, cJSON *o, cJSON *eo,
+                          char *err, size_t n, char *skipped, size_t sn)
+{
+	if (!m->game_path && !m->layout && !game_open(dir)) {
 		snprintf(skipped, sn, "the game in %.400s did not open: %.700s", dir, G.errors);
 		return true;
 	}
@@ -817,6 +1078,11 @@ static bool check_drawing(const char *dir, struct mod_model *m, cJSON *o, char *
 		if (ok) {
 			cJSON_AddNumberToObject(o, "load_ms", (double)(SDL_GetTicks64() - t0));
 			ok = m->room ? draw_room(v, m, l.n ? &l : NULL, o, err, n) : draw_all(v, m, bg, o, err, n);
+		}
+		if (ok && back && back->glb && eo) {
+			char eerr[700] = "";
+			if (!compare_export(v, m, back, eo, eerr, sizeof eerr))
+				cJSON_AddStringToObject(eo, "drawn_error", eerr);
 		}
 		rb3d_set_mod_model(NULL, NULL);
 		rb3d_set_mod_moves(NULL, NULL);
@@ -992,6 +1258,76 @@ static int json_int(const cJSON *o, const char *key)
 	return cJSON_IsNumber(v) ? v->valueint : 0;
 }
 
+/* "as a layout: ..." lines: the skin and what the builder made of the cells. */
+static void print_layout(const struct mod_model *m, cJSON *o)
+{
+	cJSON *lj = cJSON_AddObjectToObject(o, "layout");
+	cJSON_AddNumberToObject(lj, "ms", m->built ? m->built->ms : 0);
+	if (!m->built || !m->built->layout) {
+		printf("as a layout: the builder made no room of it (%.1f ms)\n", m->built ? m->built->ms : 0.0);
+		return;
+	}
+	struct rq_layout_info li;
+	rq_layout_info(m->built->layout, &li);
+	cJSON_AddStringToObject(lj, "skin", li.skin);
+	cJSON_AddNumberToObject(lj, "tileset", li.kind);
+	char pic[600];
+	snprintf(pic, sizeof pic, "%s\\%s", li.folder, li.picture);
+	cJSON_AddStringToObject(lj, "picture", pic);
+	const struct { const char *key; int v; } nums[] = {
+		{ "floor", li.floor }, { "walls", li.walls }, { "top", li.top }, { "skirt", li.skirt },
+		{ "triangles", li.triangles }, { "points", li.points }, { "floor_tiles", li.floor_tiles },
+		{ "props", li.props }, { "tile_props", li.tile_props }, { "prop_meshes", li.prop_meshes },
+		{ "prop_triangles", li.prop_triangles }, { "torches", li.torches }, { "pictures", li.pictures },
+		{ "raised", li.raised }, { "ramps", li.ramps }, { "stairs", li.stairs }, { "ledges", li.ledges },
+		{ "seed", li.seed }, { "corners", li.corners }, { "scattered", li.scattered }, { "standing", li.standing },
+		{ "on_top", li.on_top }, { "water", li.water }, { "drops", li.drops }, { "cliffs", li.cliffs },
+		{ "stream", li.stream }, { "light_side", li.light_side },
+	};
+	for (size_t i = 0; i < sizeof nums / sizeof nums[0]; i++)
+		cJSON_AddNumberToObject(lj, nums[i].key, nums[i].v);
+	cJSON_AddNumberToObject(lj, "highest", li.highest);
+	cJSON_AddBoolToObject(lj, "rough", li.rough);
+	cJSON_AddNumberToObject(lj, "variation", li.variation);
+	cJSON_AddBoolToObject(lj, "sky", li.sky);
+	printf("as a layout: the %s skin (the game's tileset %d, its pictures from the game's %s), built and checked in "
+	       "%.1f ms\n", li.skin, li.kind, pic, m->built->ms);
+	printf("as a layout: %d floor %s with %d floor %s, %d %s, a top of %d %s, %d drawn triangles; a light map of %d by "
+	       "%d pixels\n", li.floor, li.floor == 1 ? "cell" : "cells", li.floor_tiles, li.floor_tiles == 1 ? "tile" : "tiles",
+	       li.walls, li.walls == 1 ? "wall" : "walls", li.top, li.top == 1 ? "cell" : "cells", li.triangles,
+	       li.light_side, li.light_side);
+	if (li.props || li.scattered || li.standing || li.on_top)
+		printf("as a layout: %d %s of the layout's (%d of them wall tiles, %d standing), %d scattered by the skin, "
+		       "%d on the top, %d %s with %d triangles\n", li.props, li.props == 1 ? "prop" : "props", li.tile_props,
+		       li.standing, li.scattered, li.on_top, li.prop_meshes, li.prop_meshes == 1 ? "mesh" : "meshes",
+		       li.prop_triangles);
+	if (li.raised || li.ramps || li.stairs || li.ledges)
+		printf("as a layout: heights: %d raised floor %s, %d ramp %s, %d %s of stairs, %d %s, the highest floor at "
+		       "%.1f m\n", li.raised, li.raised == 1 ? "cell" : "cells", li.ramps, li.ramps == 1 ? "cell" : "cells",
+		       li.stairs, li.stairs == 1 ? "piece" : "pieces", li.ledges, li.ledges == 1 ? "ledge" : "ledges", li.highest);
+	if (li.rough)
+		printf("as a layout: rough walls (variation %.2f, seed %d, %d %s placed by hand)\n", li.variation, li.seed,
+		       li.corners, li.corners == 1 ? "corner" : "corners");
+	if (li.water)
+		printf("as a layout: the skin's water over %d %s\n", li.water, li.water == 1 ? "cell" : "cells");
+	if (li.drops || li.cliffs)
+		printf("as a layout: %d solid %s drop away, %d %s\n", li.drops, li.drops == 1 ? "cell" : "cells", li.cliffs,
+		       li.cliffs == 1 ? "cliff" : "cliffs");
+	if (li.stream)
+		printf("as a layout: the stream goes on over %d %s past the exits\n", li.stream, li.stream == 1 ? "cell" : "cells");
+	if (li.sky)
+		printf("as a layout: the skin's sky round the room\n");
+}
+
+/* A marker's words: a layout's by its field ("the layout's exits.N"), a file's by its empty. */
+static void mark_words(const struct mod_model *m, const struct rq_glb_mark *mk, char *out, size_t n)
+{
+	if (m->layout)
+		snprintf(out, n, "%s", mk->name);
+	else
+		snprintf(out, n, "the empty \"%s\"", mk->name);
+}
+
 /* "as a room: ..." lines: the walk mesh as RQ MOD takes it, the floor, the markers, the line's start. */
 static void print_room(const struct mod_model *m, cJSON *o)
 {
@@ -1008,7 +1344,14 @@ static void print_room(const struct mod_model *m, cJSON *o)
 	       m->walk_dropped, m->walk_dropped == 1 ? "triangle" : "triangles");
 	printf("as a room: %d floor %s (the cells whose centre is over the walk mesh), %d of them reached from the %s\n",
 	       m->floor, m->floor == 1 ? "cell" : "cells", m->reached, m->start_given ? "line's start" : "start");
-	const struct rq_glb_marks *f = rq_glb_room_marks(m->glb);
+	struct rq_glb_marks own;
+	const struct rq_glb_marks *f = m->layout ? (mod_model_room_marks(m, &own) ? &own : NULL) : rq_glb_room_marks(m->glb);
+	if (!f) {
+		memset(&own, 0, sizeof own);
+		f = &own;
+	}
+	const char *in = m->layout ? "the layout" : "the file";
+	char words[200];
 	cJSON *marks = cJSON_AddObjectToObject(r, "markers");
 	if (f->has_start) {
 		cJSON *st = cJSON_AddObjectToObject(marks, "start");
@@ -1017,11 +1360,11 @@ static void print_room(const struct mod_model *m, cJSON *o)
 		char facing[2] = { f->facing, 0 };
 		cJSON_AddStringToObject(st, "facing", facing);
 		cJSON_AddStringToObject(st, "name", f->start.name);
-		printf("as a room: the start on %d,%d facing %c (the empty \"%s\")\n", f->start.x, f->start.z, f->facing,
-		       f->start.name);
+		mark_words(m, &f->start, words, sizeof words);
+		printf("as a room: the start on %d,%d facing %c (%s)\n", f->start.x, f->start.z, f->facing, words);
 	} else {
 		cJSON_AddNullToObject(marks, "start");
-		printf("as a room: no start in the file\n");
+		printf("as a room: no start in %s\n", in);
 	}
 	static const char sides[4] = { 'N', 'S', 'E', 'W' };
 	static const int dx[4] = { 0, 0, -1, 1 }, dz[4] = { -1, 1, 0, 0 };
@@ -1036,11 +1379,12 @@ static void print_room(const struct mod_model *m, cJSON *o)
 		cJSON_AddNumberToObject(e, "x", f->exits[s].x);
 		cJSON_AddNumberToObject(e, "z", f->exits[s].z);
 		cJSON_AddStringToObject(e, "name", f->exits[s].name);
-		printf("as a room: the exit %c on %d,%d (the empty \"%s\"), the party arriving by it on %d,%d\n", sides[s],
-		       f->exits[s].x, f->exits[s].z, f->exits[s].name, f->exits[s].x + dx[s], f->exits[s].z + dz[s]);
+		mark_words(m, &f->exits[s], words, sizeof words);
+		printf("as a room: the exit %c on %d,%d (%s), the party arriving by it on %d,%d\n", sides[s], f->exits[s].x,
+		       f->exits[s].z, words, f->exits[s].x + dx[s], f->exits[s].z + dz[s]);
 	}
 	if (!nexits)
-		printf("as a room: no exits in the file\n");
+		printf("as a room: no exits in %s\n", in);
 	const struct { const char *key, *one, *many; int n; const struct rq_glb_mark *list; } kinds[2] = {
 		{ "spots", "spot", "spots", f->nspots, f->spots },
 		{ "wide", "wide spot", "wide spots", f->nwide, f->wide },
@@ -1078,11 +1422,156 @@ static void print_room(const struct mod_model *m, cJSON *o)
 	printf("as a room: %s\n", line);
 }
 
-int run_check_model(const char *dir, const char *file, const char *out_path, const char *moves_for, bool room)
+/* "the export ...": the layout's room exported for Blender (export_room), read back as a room's file
+ * and set against the layout's: its floor, its markers, its walk mesh, its meshes. The differences
+ * (errors: the export is not the room). back gets the file read back (free it). */
+static int export_layout(const struct mod_model *m, const char *export_room, cJSON *ej, struct mod_model *back,
+                         bool *failed)
+{
+	char rel[700], err[1200], why[1200];
+	layout_name(m, rel, sizeof rel);
+	cJSON_AddStringToObject(ej, "path", export_room);
+	if (!m->built || !m->built->taken) {
+		printf("not exported: RQ MOD refuses the layout, and only a room it takes is exported\n");
+		cJSON_AddStringToObject(ej, "skipped", "RQ MOD refuses the layout");
+		return 0;
+	}
+	struct rb3d_room_export ex;
+	if (!rb3d_layout_export(m->built, rel, export_room, APP_NAME " " BROWSER_VERSION, &ex, err, sizeof err)) {
+		fprintf(stderr, APP_EXE ": %s\n", err);
+		cJSON_AddStringToObject(ej, "error", err);
+		*failed = true;
+		return 0;
+	}
+	cJSON_AddNumberToObject(ej, "bytes", (double)ex.bytes);
+	cJSON_AddNumberToObject(ej, "pictures", ex.pictures);
+	cJSON_AddNumberToObject(ej, "missing", ex.missing);
+	cJSON_AddNumberToObject(ej, "picture_bytes", (double)ex.picture_bytes);
+	cJSON_AddNumberToObject(ej, "markers", ex.markers);
+	cJSON_AddNumberToObject(ej, "ms", ex.ms);
+	printf("exported for Blender: %s, %.1f KB: %d %s as PNG (%.1f KB)%s, %d %s as empties, in %.1f ms\n", export_room,
+	       ex.bytes / 1024.0, ex.pictures, ex.pictures == 1 ? "picture" : "pictures", ex.picture_bytes / 1024.0,
+	       ex.missing ? " and some the game lacks left a pixel" : "", ex.markers, ex.markers == 1 ? "marker" : "markers",
+	       ex.ms);
+	printf("exported: %s\n", RB3D_ROOM_EXPORT_NOTE);
+	if (!mod_model_open_room(export_room, back, why, sizeof why)) {
+		fprintf(stderr, APP_EXE ": %s\n", why);
+		cJSON_AddStringToObject(ej, "error", why);
+		*failed = true;
+		return 0;
+	}
+	cJSON *rb = cJSON_AddObjectToObject(ej, "read_back");
+	int diffs = 0;
+	char text[1400];
+#define DIFFER(...)                                                                                                   \
+	do {                                                                                                          \
+		snprintf(text, sizeof text, __VA_ARGS__);                                                             \
+		printf("error: the export read back as a room's file: %s\n", text);                                  \
+		cJSON_AddItemToArray(cJSON_GetObjectItemCaseSensitive(rb, "differences"), cJSON_CreateString(text)); \
+		diffs++;                                                                                              \
+	} while (0)
+	cJSON_AddArrayToObject(rb, "differences");
+	for (int i = 0; i < back->nproblems; i++) {
+		if (back->problems[i].error)
+			DIFFER("RQ MOD refuses it: %s", back->problems[i].text);
+		else
+			printf("the export read back: note: %s\n", back->problems[i].text);
+	}
+	if (back->glb) {
+		if (back->floor != m->floor || back->reached != m->reached)
+			DIFFER("%d floor cells, %d reached, where the layout has %d and %d", back->floor, back->reached, m->floor,
+			       m->reached);
+		int cells = 0;
+		float height = 0;
+		for (int i = 0; i < ROOM_CELLS * ROOM_CELLS; i++) {
+			cells += back->cells[i] != m->cells[i];
+			if (m->cells[i] != RQ_GLB_CELL_OFF && back->cells[i] != RQ_GLB_CELL_OFF) {
+				float d = fabsf(back->heights[i] - m->heights[i]);
+				height = d > height ? d : height;
+			}
+		}
+		if (cells)
+			DIFFER("%d %s not as the layout's", cells, cells == 1 ? "cell" : "cells");
+		if (height > 0.001f)
+			DIFFER("a floor cell's height %.3f m off the layout's", height);
+		if (back->walk_triangles != m->walk_triangles)
+			DIFFER("its walk mesh %d triangles, the layout's %d", back->walk_triangles, m->walk_triangles);
+		if (back->triangles != m->triangles || back->meshes != m->meshes || back->materials != m->materials)
+			DIFFER("%d meshes, %d triangles, %d materials, where the layout's room has %d, %d and %d", back->meshes,
+			       back->triangles, back->materials, m->meshes, m->triangles, m->materials);
+		struct rq_glb_marks a, b;
+		bool ha = mod_model_room_marks(m, &a), hb = mod_model_room_marks(back, &b);
+		static const char sides[4] = { 'N', 'S', 'E', 'W' };
+		if (ha && hb) {
+			if (a.has_start != b.has_start || a.start.x != b.start.x || a.start.z != b.start.z || a.facing != b.facing)
+				DIFFER("its start on %d,%d facing %c, the layout's on %d,%d facing %c", b.start.x, b.start.z, b.facing,
+				       a.start.x, a.start.z, a.facing);
+			for (int s = 0; s < 4; s++)
+				if (a.has_exit[s] != b.has_exit[s] ||
+				    (a.has_exit[s] && (a.exits[s].x != b.exits[s].x || a.exits[s].z != b.exits[s].z)))
+					DIFFER("its exit %c not as the layout's", sides[s]);
+			if (a.nspots != b.nspots || a.nwide != b.nwide)
+				DIFFER("%d spots and %d wide spots, the layout's %d and %d", b.nspots, b.nwide, a.nspots, a.nwide);
+			for (int i = 0; i < a.nspots && i < b.nspots; i++)
+				if (a.spots[i].x != b.spots[i].x || a.spots[i].z != b.spots[i].z)
+					DIFFER("its spot %d on %d,%d, the layout's on %d,%d", i + 1, b.spots[i].x, b.spots[i].z, a.spots[i].x,
+					       a.spots[i].z);
+			for (int i = 0; i < a.nwide && i < b.nwide; i++)
+				if (a.wide[i].x != b.wide[i].x || a.wide[i].z != b.wide[i].z)
+					DIFFER("its wide spot %d on %d,%d, the layout's on %d,%d", i + 1, b.wide[i].x, b.wide[i].z, a.wide[i].x,
+					       a.wide[i].z);
+		}
+		cJSON_AddNumberToObject(rb, "floor", back->floor);
+		cJSON_AddNumberToObject(rb, "reached", back->reached);
+		cJSON_AddNumberToObject(rb, "walk_triangles", back->walk_triangles);
+		cJSON_AddNumberToObject(rb, "triangles", back->triangles);
+		cJSON_AddNumberToObject(rb, "pictures", back->pictures);
+		if (!diffs)
+			printf("the export read back as a room's file: RQ MOD takes it, the same %d floor %s (%d reached), the same "
+			       "markers, its walk mesh the same %d triangles, %d drawn triangles in %d %s, %d %s\n", back->floor,
+			       back->floor == 1 ? "cell" : "cells", back->reached, back->walk_triangles, back->triangles, back->meshes,
+			       back->meshes == 1 ? "mesh" : "meshes", back->pictures, back->pictures == 1 ? "picture" : "pictures");
+	}
+#undef DIFFER
+	cJSON_AddBoolToObject(rb, "same", diffs == 0);
+	return diffs;
+}
+
+int run_check_model(const char *dir, const char *file, const char *out_path, const char *moves_for, int room_mode,
+                    const char *export_room)
 {
 	struct mod_model m;
 	char why[1200];
-	if (moves_for) {
+	bool layout = room_mode == 2 || mod_model_is_layout(file);
+	bool room = room_mode == 1 || layout;
+	if (export_room && !layout) {
+		fprintf(stderr, APP_EXE ": --export-room takes a layout (a .json of cells): %s is read as a glTF file\n", file);
+		return 2;
+	}
+	if (layout && moves_for) {
+		fprintf(stderr, APP_EXE ": --animations-for takes an animations file, not a layout: %s\n", file);
+		return 2;
+	}
+	if (layout) {
+		/* the skin's pictures and props are in the game's files */
+		if (!dir) {
+			fprintf(stderr, APP_EXE ": a layout takes the game (--game DIR): its skin's pictures and props are in its "
+			        "files\n");
+			return 1;
+		}
+		if (!game_open(dir)) {
+			fprintf(stderr, APP_EXE ": could not open the game in %s: %s\n", dir, G.errors);
+			return 1;
+		}
+		if (!G.h.red) {
+			fprintf(stderr, APP_EXE ": %s has no 3D models\n", G.title);
+			return 1;
+		}
+		if (!mod_model_open_layout(file, &m, why, sizeof why)) {
+			fprintf(stderr, APP_EXE ": %s\n", why);
+			return 1;
+		}
+	} else if (moves_for) {
 		/* the game model's skeleton is in the game's files */
 		static struct rb3d_list l;
 		if (!dir) {
@@ -1116,7 +1605,7 @@ int run_check_model(const char *dir, const char *file, const char *out_path, con
 	cJSON_AddStringToObject(root, "browser", BROWSER_VERSION);
 	cJSON_AddStringToObject(root, "file", m.name);
 	cJSON_AddNumberToObject(root, "bytes", (double)m.bytes);
-	cJSON_AddStringToObject(root, "read_as", room ? "room" : m.game_folder ? "animations" : "model");
+	cJSON_AddStringToObject(root, "read_as", layout ? "layout" : room ? "room" : m.game_folder ? "animations" : "model");
 	cJSON *probs = cJSON_AddArrayToObject(root, "problems");
 	for (int i = 0; i < m.nproblems; i++) {
 		printf("%s: %s\n", m.problems[i].error ? "error" : "note", m.problems[i].text);
@@ -1126,6 +1615,16 @@ int run_check_model(const char *dir, const char *file, const char *out_path, con
 		cJSON_AddItemToArray(probs, p);
 	}
 	int errors = m.nerrors, notes = m.nproblems - m.nerrors;
+	if (layout)
+		print_layout(&m, root);
+	struct mod_model back;
+	memset(&back, 0, sizeof back);
+	bool export_failed = false;
+	cJSON *ej = NULL;
+	if (export_room) {
+		ej = cJSON_AddObjectToObject(root, "export");
+		errors += export_layout(&m, export_room, ej, &back, &export_failed);
+	}
 	if (m.glb) {
 		cJSON *facts = cJSON_AddObjectToObject(root, "model");
 		cJSON_AddNumberToObject(facts, "bones", m.bones);
@@ -1175,7 +1674,7 @@ int run_check_model(const char *dir, const char *file, const char *out_path, con
 			printf("not drawn: no game folder (give it with --game DIR)\n");
 		} else {
 			char err[1200] = "", skipped[1200] = "";
-			if (!check_drawing(dir, &m, dj, err, sizeof err, skipped, sizeof skipped)) {
+			if (!check_drawing(dir, &m, back.glb ? &back : NULL, dj, ej, err, sizeof err, skipped, sizeof skipped)) {
 				/* the reader took a file the engine cannot draw: RQ MOD's fault, said as an error */
 				char text[1400];
 				snprintf(text, sizeof text, "the 3D view could not draw what RQ MOD's reader took: %s", err);
@@ -1207,13 +1706,32 @@ int run_check_model(const char *dir, const char *file, const char *out_path, con
 					       m.nanims == 1 ? "animation" : "animations", fight);
 				else
 					printf("drawn: at rest%s\n", fight);
+				/* the export drawn beside the layout's room, one camera */
+				const cJSON *same = ej ? cJSON_GetObjectItemCaseSensitive(ej, "drawn") : NULL;
+				const cJSON *derr = ej ? cJSON_GetObjectItemCaseSensitive(ej, "drawn_error") : NULL;
+				if (cJSON_IsString(derr)) {
+					printf("error: the export read back could not be drawn: %s\n", derr->valuestring);
+					errors++;
+				} else if (same) {
+					int differ = json_int(same, "differ"), lit = json_int(same, "lit");
+					const cJSON *mean = cJSON_GetObjectItemCaseSensitive(same, "mean");
+					if (differ)
+						printf("error: the export read back is drawn otherwise than the layout's room: %d of %d lit "
+						       "pixels from above differ by more than 8 (the largest %d, a mean of %.3f)\n", differ, lit,
+						       json_int(same, "largest"), cJSON_IsNumber(mean) ? mean->valuedouble : 0.0);
+					else
+						printf("drawn: the export read back is drawn as the layout's room from above (%d lit pixels, "
+						       "the largest difference %d)\n", lit, json_int(same, "largest"));
+					errors += differ > 0;
+				}
 			}
 		}
 	}
+	mod_model_free(&back);
 	cJSON_AddNumberToObject(root, "errors", errors);
 	cJSON_AddNumberToObject(root, "notes", notes);
 	cJSON_AddBoolToObject(root, "taken", errors == 0);
-	const char *as = room ? " as a room" : "";
+	const char *as = layout ? " as a layout" : room ? " as a room" : "";
 	if (errors)
 		printf("%s: RQ MOD refuses it%s: %d %s, %d %s\n", m.name, as, errors, errors == 1 ? "error" : "errors", notes,
 		       notes == 1 ? "note" : "notes");
@@ -1221,7 +1739,7 @@ int run_check_model(const char *dir, const char *file, const char *out_path, con
 		printf("%s: RQ MOD takes it%s, with %d %s\n", m.name, as, notes, notes == 1 ? "note" : "notes");
 	else
 		printf("%s: RQ MOD takes it%s\n", m.name, as);
-	int code = errors ? 3 : 0;
+	int code = export_failed ? 1 : errors ? 3 : 0;
 	if (out_path) {
 		char *text = cJSON_Print(root);
 		if (!text || !save_bytes(out_path, (const uint8_t *)text, strlen(text))) {

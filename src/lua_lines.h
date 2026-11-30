@@ -87,6 +87,9 @@
 /* rq.dungeon.room(def): a room of a mod's own from its glTF file in the mod's folder, for its quests'
  * maps (the keys after file: LUA_ROOM_START) */
 #define LUA_DUNGEON_ROOM    "rq.dungeon.room({ id = \"mymod:%s\", file = \"rooms/%s\"%s })"
+/* rq.dungeon.room(def): a room of a mod's own built from a layout of cells (a JSON file in the mod's
+ * folder) in one of RQ MOD's skins, for its quests' maps */
+#define LUA_DUNGEON_LAYOUT  "rq.dungeon.room({ id = \"mymod:%s\", layout = \"rooms/%s\" })"
 /* rq.RoomDef: the cell the party starts on, where the file has no empty named start (start:
  * rq.RoomStart) */
 #define LUA_ROOM_START      ", start = { x = %d, z = %d, facing = \"%c\" }"

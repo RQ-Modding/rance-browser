@@ -321,6 +321,18 @@ static bool png_encode(const uint8_t *rgba, int w, int h, struct bytes *out)
 	return true;
 }
 
+bool rb3d_png_bytes(const uint8_t *rgba, int w, int h, uint8_t **out, size_t *size)
+{
+	struct bytes b = { 0 };
+	if (!png_encode(rgba, w, h, &b)) {
+		free(b.p);
+		return false;
+	}
+	*out = b.p;
+	*size = b.n;
+	return true;
+}
+
 bool rb3d_png_write(const char *path, const uint8_t *rgba, int w, int h)
 {
 	struct bytes b = { 0 };
@@ -2333,6 +2345,38 @@ static bool write_glb(const char *path, const char *json, const struct bytes *bi
 		fwrite("\0\0\0", 1, bpad, f);
 	}
 	bool ok = !ferror(f);
+	if (fclose(f) != 0)
+		ok = false;
+	if (!ok) {
+		remove_utf8(part);
+		snprintf(err, n, "%s: could not write it all (is the disk full?)", path);
+	} else {
+		int r = replace_file(part, path);
+		if (r == 1) {
+			remove_utf8(part);
+			snprintf(err, n, "%s: could not replace it (is it open in another program?)", path);
+			ok = false;
+		} else if (r == 2) {
+			snprintf(err, n, "%s: written as %s, which could not take its name", path, part);
+			ok = false;
+		}
+	}
+	free(part);
+	return ok;
+}
+
+bool rb3d_write_whole(const char *path, const uint8_t *data, size_t size, char *err, size_t n)
+{
+	size_t plen = strlen(path) + sizeof ".part";
+	char *part = xmalloc(plen);
+	snprintf(part, plen, "%s.part", path);
+	FILE *f = file_open_utf8(part, "wb");
+	if (!f) {
+		snprintf(err, n, "%s: could not open it to write", part);
+		free(part);
+		return false;
+	}
+	bool ok = fwrite(data, 1, size, f) == size && !ferror(f);
 	if (fclose(f) != 0)
 		ok = false;
 	if (!ok) {

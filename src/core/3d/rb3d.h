@@ -520,6 +520,15 @@ void rb3d_layout_game(struct aar_archive *red, struct rq_layout_game *out);
 void rb3d_layout_game_kept(struct aar_archive *red, struct rq_layout_game *out);
 size_t rb3d_layout_game_kept_bytes(const struct rq_layout_game *g);
 void rb3d_layout_game_drop(struct rq_layout_game *g);
+/* The mod's folder (UTF-8, "/" or "\\" between its parts; NULL or "" none) whose files both sets of
+ * calls give the builder for a skin file of the mod's own (rq_layout_game's mod_file), as RQ MOD's
+ * sandbox reads them: set it before a build of a layout of that mod. Without one, a layout on a skin
+ * file is refused, its reason that the mod's folder is not known. */
+void rb3d_layout_mod_folder(const char *dir);
+const char *rb3d_layout_mod_folder_now(void);
+/* The mod's folder a file is in: the nearest folder above it holding a mod.json (dir), and the
+ * file's path from it with "/" (rel, may be NULL). False when none holds one. */
+bool rb3d_mod_folder_of(const char *file, char *dir, size_t n, char *rel, size_t rn);
 /* A game room's floor cells (folder: its folder in the archive, "Data\\PolyData\\Map\\mapE_news01"):
  * cells[x + RB3D_ROOM_CELLS * z] 1 where its walk mesh (the model's mesh "collision", as the engine
  * takes it) is under the cell's centre, 0 elsewhere, x and z as rq.dungeon.grid counts them. The

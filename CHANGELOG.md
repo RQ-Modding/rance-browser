@@ -161,10 +161,28 @@ so, and the export's files kept whole through Blender.
 - **The builder's copy reads a skin of a mod's own**, as RQ MOD 2.75.0 does: a layout's `skin` as a
   skin file's path from the mod's folder (`"skins/crypt.json"`), which takes one of the 13 skins as
   its base and gives a picture of squares, floor tiles, walls, light and props of its own models in
-  their place, read through the host's new `mod_file` call (`struct rq_layout_game`). The 3D tab
-  gives none yet, so a layout on a skin file is refused with RQ MOD's words: open it from inside a
-  mod's folder. The converter's copy also gives whether a picture of a file has alpha
-  (`rq_glb_picture_alpha`). A layout on one of the 13 builds as before, byte for byte.
+  their place, read through the host's new `mod_file` call (`struct rq_layout_game`). The
+  converter's copy also gives whether a picture of a file has alpha (`rq_glb_picture_alpha`). A
+  layout on one of the 13 builds as before, byte for byte.
+- **A layout on a skin file of its mod's**: the 3D tab finds the layout's mod by the `mod.json` in a
+  folder above it and reads the skin file and its picture and models from that folder, as RQ MOD's
+  sandbox reads them (`rb3d_layout_mod_folder`, `rb3d_mod_folder_of`); **The layout** names the skin
+  file, its base and whose picture it is. A layout outside any mod's folder that names a skin file is
+  refused, saying no folder above it holds a `mod.json`.
+- **A skin file opens alone** (a `.json` with `base` and no `cells`, from a mod's folder): drawn in a
+  room of samples the builder makes in it (each floor tile in a block of 2 by 2 cells in a hall, each
+  prop once against the walls, standing and on the top; its stairs and a wall's prop wider than a
+  cell left out, and said so), with **The skin file** on the right: its base and the rules it keeps,
+  its picture with its size and grid, its floor tiles and how each is laid, its props (the base's
+  kept and its own models' meshes), and its picture with a grid over it, each square the room is
+  drawn with outlined and named under the mouse (`floors.moss`, `walls.middle`, `top`), and the
+  `"skin"` line a layout names it by. **`--check-model skins/crypt.json`** prints it "as a skin file"
+  (`skin` in the JSON: its base, picture, grid, floor tiles, props and squares) and ends with 3 when
+  RQ MOD refuses it, with its words; **`--shot 3d --model skins/crypt.json`** draws it. The builder's
+  copy reads a skin file alone and gives its tiles, props and squares (`rq_layout_read_skin`,
+  `rq_layout_own`, `rq_layout_own_picture`, `rq_layout_own_floor`, `rq_layout_own_prop`,
+  `rq_layout_squares`, copied from RQ MOD, which never calls them). Costs: a skin file read and its
+  room of samples built and checked in 2.8 to 4.1 ms; its picture made a texture once a change.
 
 ## 1.4.1 (not released)
 

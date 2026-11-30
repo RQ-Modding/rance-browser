@@ -90,6 +90,97 @@ static void game_free_model(void *ctx, struct pol *pol)
 	pol_free(pol);
 }
 
+/* ---- a mod's folder, for a skin file of the mod's own ---- */
+
+/* The mod's folder the builder reads a skin file's files from ("" none), set before a build. */
+static char mod_dir[1024];
+
+void rb3d_layout_mod_folder(const char *dir)
+{
+	snprintf(mod_dir, sizeof mod_dir, "%s", dir ? dir : "");
+}
+
+const char *rb3d_layout_mod_folder_now(void)
+{
+	return mod_dir;
+}
+
+/* Whether a file (UTF-8 path) opens. */
+static bool file_there(const char *path)
+{
+	SDL_RWops *rw = SDL_RWFromFile(path, "rb");
+	if (rw)
+		SDL_RWclose(rw);
+	return rw != NULL;
+}
+
+bool rb3d_mod_folder_of(const char *file, char *dir, size_t n, char *rel, size_t rn)
+{
+	char d[1024];
+	snprintf(d, sizeof d, "%s", file);
+	for (char *p = d; *p; p++) {
+		if (*p == '\\')
+			*p = '/';
+	}
+	for (char *slash = strrchr(d, '/'); slash; slash = strrchr(d, '/')) {
+		*slash = 0;
+		char probe[1100];
+		snprintf(probe, sizeof probe, "%s/mod.json", d);
+		if (file_there(probe)) {
+			snprintf(dir, n, "%s", d);
+			if (rel) {
+				snprintf(rel, rn, "%s", file + strlen(d) + 1);
+				for (char *p = rel; *p; p++) {
+					if (*p == '\\')
+						*p = '/';
+				}
+			}
+			return true;
+		}
+	}
+	return false;
+}
+
+/* A file of the mod's folder by its path there, as RQ MOD's sandbox reads it for a skin file. */
+static void *game_mod_file(void *ctx, const char *path, size_t *size, char *why, size_t why_len)
+{
+	(void)ctx;
+	if (!mod_dir[0]) {
+		if (why)
+			snprintf(why, why_len, "the mod's folder is not known: no folder above the layout holds a mod.json");
+		return NULL;
+	}
+	char full[1400];
+	snprintf(full, sizeof full, "%s/%s", mod_dir, path);
+	SDL_RWops *rw = SDL_RWFromFile(full, "rb");
+	if (!rw) {
+		if (why)
+			snprintf(why, why_len, "not found in the mod folder");
+		return NULL;
+	}
+	Sint64 len = SDL_RWsize(rw);
+	if (len < 0 || (uint64_t)len > RQ_GLB_MAX_FILE) {
+		SDL_RWclose(rw);
+		if (why && len >= 0)
+			snprintf(why, why_len, "the file is %.1f MB: the most is %u MB", (double)len / 1048576.0,
+			         RQ_GLB_MAX_FILE / 1048576u);
+		else if (why)
+			snprintf(why, why_len, "the file cannot be read");
+		return NULL;
+	}
+	uint8_t *data = xmalloc(len ? (size_t)len : 1);
+	size_t got = len ? SDL_RWread(rw, data, 1, (size_t)len) : 0;
+	SDL_RWclose(rw);
+	if (got != (size_t)len) {
+		free(data);
+		if (why)
+			snprintf(why, why_len, "the file cannot be read");
+		return NULL;
+	}
+	*size = (size_t)len;
+	return data;
+}
+
 void rb3d_layout_game(struct aar_archive *red, struct rq_layout_game *out)
 {
 	out->ctx = red;
@@ -97,6 +188,7 @@ void rb3d_layout_game(struct aar_archive *red, struct rq_layout_game *out)
 	out->picture_alpha = game_alpha;
 	out->model = game_model;
 	out->free_model = game_free_model;
+	out->mod_file = game_mod_file;
 }
 
 /* The calls with the pictures kept: each picture decoded at the first load that asks for it, a copy
@@ -162,6 +254,7 @@ void rb3d_layout_game_kept(struct aar_archive *red, struct rq_layout_game *out)
 	out->picture_alpha = kept_alpha;
 	out->model = kept_model;
 	out->free_model = game_free_model;
+	out->mod_file = game_mod_file;
 }
 
 size_t rb3d_layout_game_kept_bytes(const struct rq_layout_game *g)
@@ -320,7 +413,8 @@ bool rb3d_layout_check_with(struct aar_archive *red, const struct rq_layout_game
 		add(out, true, "layouts with no pictures", "the room built from the layout has no pictures to draw");
 		goto done;
 	}
-	if (red) {
+	if (red && li.folder[0]) {
+		/* the game's picture (a skin file's own picture is the mod's, read at the build) */
 		char path[512], text[700];
 		snprintf(path, sizeof path, "%s\\%s", li.folder, li.picture);
 		if (!archive_exists_by_name(&red->ar, path, NULL)) {

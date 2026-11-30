@@ -15,6 +15,7 @@
  *       by the map's camera with Rance at the start. Exit 0 when RQ MOD takes it, 3 when it refuses it,
  *       1 when it could not be checked, 2 for a command line that does not make sense. */
 #include <math.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -483,6 +484,127 @@ static void layout_name(const struct mod_model *m, char *out, size_t n)
 	snprintf(out, n, "rooms/%s", m->name ? m->name : "layout.json");
 }
 
+/* Whether a JSON text is a skin file of a mod's own: an object with base and no cells. */
+static bool skin_text(const char *text)
+{
+	cJSON *j = cJSON_Parse(text);
+	bool yes = cJSON_IsObject(j) && cJSON_GetObjectItemCaseSensitive(j, "base") &&
+	           !cJSON_GetObjectItemCaseSensitive(j, "cells");
+	cJSON_Delete(j);
+	return yes;
+}
+
+/* Text appended to a growing buffer. */
+struct text {
+	char *s;
+	size_t n, cap;
+};
+
+static void put(struct text *t, const char *fmt, ...)
+{
+	va_list ap;
+	va_start(ap, fmt);
+	char buf[600];
+	int k = vsnprintf(buf, sizeof buf, fmt, ap);
+	va_end(ap);
+	if (k < 0)
+		return;
+	if (t->n + (size_t)k + 1 > t->cap) {
+		t->cap = (t->n + (size_t)k + 1) * 2;
+		t->s = xrealloc(t->s, t->cap);
+	}
+	memcpy(t->s + t->n, buf, (size_t)k + 1);
+	t->n += (size_t)k;
+}
+
+/* The room of samples a skin file opened alone is drawn in: a hall 16 cells across, each floor tile of
+ * the skin but the first (the hall's floor) in a block of 2 by 2 (five a row), each wall prop against
+ * the north wall (the south wall past eight), each standing prop on the floor, each prop of the top in
+ * the rock behind the north wall, the start facing north. The skin's stairs (a ramp's) and a wall's
+ * prop wider than its cell (a corridor's end) are left out, counted in left. */
+static char *skin_sample(const struct rq_layout *sk, const char *skin, int *left)
+{
+	static const char CH[] = "abcdefghijklmnopqrstuvwxyz0123456789";
+	const int W = 16;
+	int tiles[64], nt = 0;
+	struct rq_layout_tile_info ti;
+	struct rq_layout_prop_info pi;
+	*left = 0;
+	for (int k = 1; rq_layout_own_floor(sk, k, &ti); k++) {
+		if (strcmp(ti.pattern, "stairs") && nt < (int)sizeof CH - 1)
+			tiles[nt++] = k;
+		else
+			(*left)++;
+	}
+	int groups = (nt + 4) / 5;
+	/* the rows from north to south: two of rock, the wall props' row and one, each group's two rows
+	 * of blocks and one, the standing props' row, the start's, the south wall props' row, rock */
+	int rows = 2 + 2 + 3 * groups + 3 + 1;
+	int x0 = 25 - (W + 2) / 2, z0 = 25 + rows / 2;
+	int north = z0 - 2, stand = z0 - 4 - 3 * groups, start = stand - 1, south = start - 1;
+	struct text t = { 0 };
+	put(&t, "{\n  \"skin\": \"%s\",\n  \"at\": [%d, %d],\n  \"cells\": [\n", skin, x0, z0);
+	for (int r = 0; r < rows; r++) {
+		char row[64];
+		int z = z0 - r;
+		if (r < 2 || r == rows - 1) {
+			memset(row, '#', (size_t)W + 2);
+		} else {
+			row[0] = row[W + 1] = '#';
+			memset(row + 1, '.', (size_t)W);
+			int g = (r - 4) / 3;
+			if (r >= 4 && r < 4 + 3 * groups && (r - 4) % 3 < 2) {
+				for (int b = 0; b < 5 && g * 5 + b < nt; b++)
+					row[2 + 3 * b] = row[3 + 3 * b] = CH[g * 5 + b];
+			}
+			(void)z;
+		}
+		row[W + 2] = 0;
+		put(&t, "    \"%s\"%s\n", row, r < rows - 1 ? "," : "");
+	}
+	put(&t, "  ],\n  \"tiles\": {");
+	for (int i = 0; i < nt; i++) {
+		rq_layout_own_floor(sk, tiles[i], &ti);
+		put(&t, "%s \"%c\": \"%s\"", i ? "," : "", CH[i], ti.name);
+	}
+	put(&t, " },\n  \"props\": [");
+	int nwall = 0, nstand = 0, ntop = 0, np = 0;
+	for (int k = 0; rq_layout_own_prop(sk, k, &pi); k++) {
+		int x, z;
+		const char *face = NULL;
+		if (pi.free && pi.top) {
+			if (ntop >= 5) {
+				(*left)++;
+				continue;
+			}
+			x = x0 + 2 + 3 * ntop++;
+			z = z0;
+		} else if (pi.free) {
+			if (nstand >= 8) {
+				(*left)++;
+				continue;
+			}
+			x = x0 + 1 + 2 * nstand++;
+			z = stand;
+		} else {
+			if ((pi.mesh && pi.width > 4.5f) || nwall >= 16) {
+				(*left)++;
+				continue;
+			}
+			x = x0 + 1 + 2 * (nwall % 8);
+			z = nwall < 8 ? north : south;
+			face = nwall < 8 ? "N" : "S";
+			nwall++;
+		}
+		put(&t, "%s\n    { \"kind\": \"%s\", \"at\": [%d, %d]", np++ ? "," : "", pi.name, x, z);
+		if (face)
+			put(&t, ", \"face\": \"%s\"", face);
+		put(&t, " }");
+	}
+	put(&t, "%s],\n  \"start\": [%d, %d, \"N\"]\n}\n", np ? "\n  " : "", x0 + 1 + W / 2, start);
+	return t.s;
+}
+
 bool mod_model_open_layout(const char *path, struct mod_model *out, char *why, size_t n)
 {
 	memset(out, 0, sizeof *out);
@@ -535,13 +657,44 @@ bool mod_model_open_layout(const char *path, struct mod_model *out, char *why, s
 		snprintf(why, n, "%s: the file does not read", path);
 		return false;
 	}
+	/* the mod's folder, for a skin file of the mod's own the layout names */
 	char rel[700];
-	layout_name(out, rel, sizeof rel);
+	if (rb3d_mod_folder_of(path, out->mod_dir, sizeof out->mod_dir, out->rel, sizeof out->rel)) {
+		snprintf(rel, sizeof rel, "%s", out->rel);
+	} else {
+		out->mod_dir[0] = 0;
+		layout_name(out, rel, sizeof rel);
+	}
+	rb3d_layout_mod_folder(out->mod_dir);
+	if (skin_text(data)) {
+		/* a skin file opened alone: read as a layout naming it reads it, then a room of samples in it */
+		free(data);
+		out->skin = true;
+		if (!out->mod_dir[0])
+			snprintf(rel, sizeof rel, "skins/%s", out->name);
+		struct rq_glb_report rep = { 0 };
+		out->skin_file = rq_layout_read_skin(rel, mod_model_layout_game(), &rep);
+		if (!out->skin_file) {
+			for (int i = 0; i < rep.nproblems; i++)
+				add_problem(out, rep.problems[i].error, rep.problems[i].text);
+			rq_glb_report_free(&rep);
+			rb3d_layout_mod_folder(NULL);
+			return true;
+		}
+		rq_glb_report_free(&rep);   /* its notes come again with the room of samples */
+		out->sample = skin_sample(out->skin_file, rel, &out->sample_left);
+		data = xstrdup(out->sample);
+		size = strlen(data);
+	}
 	out->built = xcalloc(1, sizeof *out->built);
 	rb3d_layout_check_with(G.h.red, mod_model_layout_game(), data, size, rel, out->built);
+	rb3d_layout_mod_folder(NULL);
 	free(data);
-	for (int i = 0; i < out->built->nproblems; i++)
+	for (int i = 0; i < out->built->nproblems; i++) {
+		if (out->skin && !strcmp(out->built->problems[i].what, "rooms with no exit"))
+			continue;   /* the room of samples has none: no fault of the skin's */
 		add_problem(out, out->built->problems[i].error, out->built->problems[i].text);
+	}
 	out->glb = out->built->glb;
 	if (!out->glb)
 		return true;
@@ -655,6 +808,8 @@ void mod_model_free(struct mod_model *m)
 	free(m->game_path);
 	free(m->cells);
 	free(m->heights);
+	rq_layout_free(m->skin_file);
+	free(m->sample);
 	memset(m, 0, sizeof *m);
 	for (int k = 0; k < MOMENT_COUNT; k++)
 		m->moment[k] = -1;
@@ -1259,6 +1414,86 @@ static int json_int(const cJSON *o, const char *key)
 }
 
 /* "as a layout: ..." lines: the skin and what the builder made of the cells. */
+/* A skin file opened alone: its base, its picture, its floor tiles and props, its squares, as the
+ * builder reads it, and the room of samples drawn in it. */
+static void print_skin(const struct mod_model *m, cJSON *o)
+{
+	struct rq_layout_own own;
+	struct rq_layout_skin sk;
+	cJSON *sj = cJSON_AddObjectToObject(o, "skin");
+	if (!m->skin_file || !rq_layout_own(m->skin_file, &own, &sk)) {
+		cJSON_AddBoolToObject(sj, "read", false);
+		printf("as a skin file: RQ MOD's builder refuses it\n");
+		return;
+	}
+	cJSON_AddBoolToObject(sj, "read", true);
+	cJSON_AddStringToObject(sj, "path", own.path);
+	cJSON_AddStringToObject(sj, "base", rq_layout_skin_name(own.base));
+	cJSON_AddStringToObject(sj, "picture", own.picture ? own.picture : "");
+	cJSON_AddNumberToObject(sj, "columns", own.columns);
+	cJSON_AddNumberToObject(sj, "rows", own.rows);
+	cJSON_AddNumberToObject(sj, "square", own.square_px);
+	printf("as a skin file: %s on the %s skin's rules (its walls %s), its picture %s (%d by %d squares of %d pixels)\n",
+	       own.path, rq_layout_skin_name(own.base), sk.rough ? "rough" : "straight",
+	       own.picture ? own.picture : "the base's, from the game's files", own.columns, own.rows, own.square_px);
+	char line[1500];
+	int n = 0, nf = 0;
+	struct rq_layout_tile_info ti;
+	cJSON *fj = cJSON_AddArrayToObject(sj, "floors");
+	for (int k = 0; rq_layout_own_floor(m->skin_file, k, &ti); k++, nf++) {
+		cJSON *t = cJSON_CreateObject();
+		cJSON_AddStringToObject(t, "name", ti.name);
+		cJSON_AddStringToObject(t, "pattern", ti.pattern);
+		cJSON_AddItemToArray(fj, t);
+		if (n < (int)sizeof line - 80)
+			n += snprintf(line + n, sizeof line - n, "%s%s (%s)", k ? ", " : "", ti.name, ti.pattern);
+	}
+	printf("as a skin file: %d floor %s: %s\n", nf, nf == 1 ? "tile" : "tiles", line);
+	struct rq_layout_prop_info pi;
+	cJSON *pj = cJSON_AddArrayToObject(sj, "props");
+	int np = 0;
+	n = 0;
+	line[0] = 0;
+	for (int k = 0; rq_layout_own_prop(m->skin_file, k, &pi); k++, np++) {
+		const char *how = !pi.free ? (pi.mesh ? "wall" : "wall tile") : pi.top ? "top" : "floor";
+		cJSON *p = cJSON_CreateObject();
+		cJSON_AddStringToObject(p, "name", pi.name);
+		cJSON_AddStringToObject(p, "stands", how);
+		if (pi.file) {
+			cJSON_AddStringToObject(p, "model", pi.file);
+			cJSON_AddStringToObject(p, "mesh", pi.node);
+		}
+		cJSON_AddBoolToObject(p, "light", pi.light);
+		cJSON_AddBoolToObject(p, "scattered", pi.scattered);
+		cJSON_AddItemToArray(pj, p);
+		if (n < (int)sizeof line - 120)
+			n += snprintf(line + n, sizeof line - n, "%s%s (%s, %s%s%s)", k ? ", " : "", pi.name, how,
+			              pi.file ? pi.file : "the base's", pi.light ? ", lights" : "", pi.scattered ? ", scattered" : "");
+	}
+	printf("as a skin file: %d %s (%d of its own %s): %s\n", np, np == 1 ? "prop" : "props", own.own_props,
+	       own.own_props == 1 ? "model's" : "models'", np ? line : "none");
+	int nsq = rq_layout_squares(m->skin_file, NULL, 0);
+	struct rq_layout_square *sq = xcalloc(nsq ? (size_t)nsq : 1, sizeof *sq);
+	rq_layout_squares(m->skin_file, sq, nsq);
+	cJSON *qj = cJSON_AddArrayToObject(sj, "squares");
+	n = 0;
+	for (int i = 0; i < nsq; i++) {
+		cJSON *q = cJSON_CreateObject();
+		cJSON_AddNumberToObject(q, "col", sq[i].col);
+		cJSON_AddNumberToObject(q, "row", sq[i].row);
+		cJSON_AddStringToObject(q, "what", sq[i].what);
+		cJSON_AddItemToArray(qj, q);
+		if (n < (int)sizeof line - 80)
+			n += snprintf(line + n, sizeof line - n, "%s[%d, %d] %s", i ? ", " : "", sq[i].col, sq[i].row, sq[i].what);
+	}
+	free(sq);
+	printf("as a skin file: the room is drawn with %d %s of its picture: %s\n", nsq, nsq == 1 ? "square" : "squares",
+	       nsq ? line : "none");
+	cJSON_AddNumberToObject(sj, "sample_left", m->sample_left);
+	printf("as a skin file: drawn in a room of samples, each floor tile in a block of 2 by 2, each prop once (%d left "
+	       "out); a layout names it: \"skin\": \"%s\"\n", m->sample_left, own.path);
+}
+
 static void print_layout(const struct mod_model *m, cJSON *o)
 {
 	cJSON *lj = cJSON_AddObjectToObject(o, "layout");
@@ -1272,8 +1507,15 @@ static void print_layout(const struct mod_model *m, cJSON *o)
 	cJSON_AddStringToObject(lj, "skin", li.skin);
 	cJSON_AddNumberToObject(lj, "tileset", li.kind);
 	char pic[600];
-	snprintf(pic, sizeof pic, "%s\\%s", li.folder, li.picture);
+	if (li.folder[0])
+		snprintf(pic, sizeof pic, "%s\\%s", li.folder, li.picture);
+	else
+		snprintf(pic, sizeof pic, "%s", li.picture);
 	cJSON_AddStringToObject(lj, "picture", pic);
+	if (li.own) {
+		cJSON_AddStringToObject(lj, "base", li.base);
+		cJSON_AddNumberToObject(lj, "own_props", li.own_props);
+	}
 	const struct { const char *key; int v; } nums[] = {
 		{ "floor", li.floor }, { "walls", li.walls }, { "top", li.top }, { "skirt", li.skirt },
 		{ "triangles", li.triangles }, { "points", li.points }, { "floor_tiles", li.floor_tiles },
@@ -1290,8 +1532,13 @@ static void print_layout(const struct mod_model *m, cJSON *o)
 	cJSON_AddBoolToObject(lj, "rough", li.rough);
 	cJSON_AddNumberToObject(lj, "variation", li.variation);
 	cJSON_AddBoolToObject(lj, "sky", li.sky);
-	printf("as a layout: the %s skin (the game's tileset %d, its pictures from the game's %s), built and checked in "
-	       "%.1f ms\n", li.skin, li.kind, pic, m->built->ms);
+	if (li.own)
+		printf("as a layout: the %s skin (the %s skin's rules, the game's tileset %d, its picture %s%s), built and "
+		       "checked in %.1f ms\n", li.skin, li.base, li.kind, li.folder[0] ? "from the game's " : "the mod's ", pic,
+		       m->built->ms);
+	else
+		printf("as a layout: the %s skin (the game's tileset %d, its pictures from the game's %s), built and checked in "
+		       "%.1f ms\n", li.skin, li.kind, pic, m->built->ms);
 	printf("as a layout: %d floor %s with %d floor %s, %d %s, a top of %d %s, %d drawn triangles; a light map of %d by "
 	       "%d pixels\n", li.floor, li.floor == 1 ? "cell" : "cells", li.floor_tiles, li.floor_tiles == 1 ? "tile" : "tiles",
 	       li.walls, li.walls == 1 ? "wall" : "walls", li.top, li.top == 1 ? "cell" : "cells", li.triangles,
@@ -1416,6 +1663,8 @@ static void print_room(const struct mod_model *m, cJSON *o)
 		       "%s\n", m->start_x, m->start_z, m->given_errors ? "RQ MOD still refuses the call with it" :
 		       "RQ MOD takes the call with it");
 	}
+	if (m->skin)
+		return;   /* the room of samples is no mod's room */
 	char line[1600];
 	mod_model_room_line(m, line, sizeof line);
 	cJSON_AddStringToObject(r, "lua", line);
@@ -1615,6 +1864,8 @@ int run_check_model(const char *dir, const char *file, const char *out_path, con
 		cJSON_AddItemToArray(probs, p);
 	}
 	int errors = m.nerrors, notes = m.nproblems - m.nerrors;
+	if (m.skin)
+		print_skin(&m, root);
 	if (layout)
 		print_layout(&m, root);
 	struct mod_model back;

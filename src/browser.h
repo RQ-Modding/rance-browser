@@ -271,6 +271,17 @@ struct mod_model {
 	bool layout;
 	bool json;                /* the file's text is JSON (a layout, a .gltf) */
 	struct rb3d_layout_result *built;   /* the builder's result, which owns glb; NULL for a glTF file */
+	/* the layout's mod: the folder above it holding a mod.json, and the file's path from it ("rooms/
+	 * hall.json"); "" when no folder above it holds one */
+	char mod_dir[1024];
+	char rel[700];
+	/* a skin file of the mod's own opened alone (a JSON object with base and no cells): the skin as
+	 * RQ MOD's builder reads it (rq_layout_read_skin; NULL when refused), and built the room of samples
+	 * the 3D tab draws in it (built and glb are that room's; sample its layout's text) */
+	bool skin;
+	struct rq_layout *skin_file;
+	char *sample;
+	int sample_left;          /* the skin's floor tiles and props the room of samples leaves out */
 };
 /* The path the 3D view loads a mod's room from: RQ MOD's mark for one, under the rooms' folder (the
  * 3D library's RB3D_MOD_ROOM_PATH). */

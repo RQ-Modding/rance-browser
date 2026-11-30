@@ -158,6 +158,15 @@ heights, rough walls, water, cliffs) and the `rq.dungeon.room` line. **Export th
 game's own pictures from your copy, so it is for your own use, never for a mod's release (the file
 says so in its properties).
 
+A layout on a skin file of its mod's (`"skin": "skins/crypt.json"`, RQ MOD's skin of a mod's own)
+is read from the layout's mod: the folder above it with a `mod.json`. A skin file itself (a `.json`
+with `base` and no `cells`) opens the same way, drawn in a room of samples the builder makes in it:
+each floor tile in a block of 2 by 2 cells, each prop once. On the right, **The skin file**: its base
+and the rules it keeps, its picture and grid, its floor tiles, its props (the base's it keeps and its
+own models' meshes), and its picture with each square the room is drawn with outlined, the mouse
+naming what each square draws (`floors.moss`, `walls.middle`, `top`), then the `"skin"` line a layout
+names it by.
+
 A game room that is one of the stock rooms RQ MOD's skins are measured on (`mapE_news01` and the
 Castle's nine others, each tileset's ten) has **In RQ MOD's skins** on the right: **Beside it, built
 by RQ MOD** reads its cells as a layout (its floor cells from its walk mesh, each cell's floor tile,
@@ -219,7 +228,10 @@ rance-browser --recolor FILE.png OUT.rgba HUE[,SATURATION[,LIGHTNESS]]
   "as a layout" (`layout` in the JSON) say what the builder made. `--export-room OUT.glb` writes its
   room for Blender with the game's pictures and its markers as empties, then reads the file back as
   a room's file and compares it with the layout's room, its cells, walk mesh and markers, and both
-  drawn from above (exit 3 when they differ).
+  drawn from above (exit 3 when they differ). A layout on a skin file is read from its mod's folder
+  (the folder above it with a `mod.json`); a skin file itself is read "as a skin file" (`skin` in
+  the JSON: its base, picture and grid, floor tiles, props and the squares the room is drawn with)
+  and drawn in its room of samples, the exit code 3 when RQ MOD refuses it.
 - `--shot` draws one tab without a window and saves it: `cgs`, `flash`, `music`, `sounds`, `voices`,
   `3d`, `textures`, `pictures`, `dungeons` or `names`. In the Flash tab, `--select` also takes a file's name,
   `--frame` the frame to draw (from 1) and `--file` a file from disk. In the 3D tab, `--select` takes

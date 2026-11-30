@@ -18,6 +18,7 @@
 
 #include "system4.h"
 #include "system4/file.h"
+#include "system4/cg.h"
 #include "system4/utfsjis.h"
 
 #include "browser.h"
@@ -75,6 +76,7 @@ bool tab3d_file_shot(const char *path, int base, float scale, int room, char *er
 #include "rb3d.h"
 #include "rq_glb.h"
 #include "rq_layout.h"
+#include "rq_pixels.h"
 
 #define MOT_MISSING (-2)   /* a motion of the game's whose MOT the folder lacks */
 #define MAX_ENTRIES 64
@@ -2587,8 +2589,17 @@ static void layout_facts(const struct mod_model *f)
 	struct rq_layout_info li;
 	rq_layout_info(f->built->layout, &li);
 	igSeparatorText("The layout");
-	fact("Skin", "%s (the game's tileset %d)", li.skin, li.kind);
-	fact("Its pictures", "%s\\%s, from the game's files", li.folder, li.picture);
+	if (li.own) {
+		fact("Skin", "%s, a skin file of the mod's own on the %s skin's rules (the game's tileset %d)", li.skin, li.base,
+		     li.kind);
+		if (li.folder[0])
+			fact("Its pictures", "%s\\%s, the base's from the game's files", li.folder, li.picture);
+		else
+			fact("Its pictures", "%s, the mod's own", li.picture);
+	} else {
+		fact("Skin", "%s (the game's tileset %d)", li.skin, li.kind);
+		fact("Its pictures", "%s\\%s, from the game's files", li.folder, li.picture);
+	}
 	fact("Floor", "%d %s, %d floor %s", li.floor, plural(li.floor, "cell", "cells"), li.floor_tiles,
 	     plural(li.floor_tiles, "tile", "tiles"));
 	fact("Built", "%d %s, a top of %d %s, %d drawn triangles", li.walls, plural(li.walls, "wall", "walls"), li.top,
@@ -2613,9 +2624,168 @@ static void layout_facts(const struct mod_model *f)
 	fact("Its check", "%.1f ms, as RQ MOD builds it at the call", f->built->ms);
 }
 
+/* A skin file's picture as a texture, made again when the file is read again. */
+static struct {
+	char path[1024];
+	unsigned long long stamp;
+	unsigned tex;
+	int w, h;
+	char why[300];
+	struct rq_layout_square *sq;
+	int nsq;
+} SKP;
+
+static void skin_picture_make(const struct mod_model *f, const struct rq_layout_own *own, const struct rq_layout_skin *sk)
+{
+	if (!strcmp(SKP.path, f->path) && SKP.stamp == f->stamp)
+		return;
+	tex_free(SKP.tex);
+	free(SKP.sq);
+	memset(&SKP, 0, sizeof SKP);
+	snprintf(SKP.path, sizeof SKP.path, "%s", f->path);
+	SKP.stamp = f->stamp;
+	SKP.nsq = rq_layout_squares(f->skin_file, NULL, 0);
+	SKP.sq = xcalloc(SKP.nsq ? (size_t)SKP.nsq : 1, sizeof *SKP.sq);
+	rq_layout_squares(f->skin_file, SKP.sq, SKP.nsq);
+	struct cg *cg = NULL;
+	if (own->picture) {
+		size_t size = 0;
+		const uint8_t *png = rq_layout_own_picture(f->skin_file, &size);
+		cg = png ? rq_pixels_png(png, size, RQ_PIXELS_TEXTURE_SIDE, SKP.why, sizeof SKP.why) : NULL;
+	} else {
+		const struct rq_layout_game *g = mod_model_layout_game();
+		cg = g && g->picture ? g->picture(g->ctx, sk->folder, sk->picture) : NULL;
+		if (!cg)
+			snprintf(SKP.why, sizeof SKP.why, "the base's picture is not in the game's files");
+	}
+	if (!cg)
+		return;
+	SKP.w = cg->metrics.w;
+	SKP.h = cg->metrics.h;
+	SKP.tex = tex_from_rgba(cg->pixels, SKP.w, SKP.h);
+	cg_free(cg);
+}
+
+/* The skin's picture with its grid, each square the room is drawn with outlined, its names under the
+ * mouse. */
+static void skin_picture(const struct rq_layout_own *own)
+{
+	if (!SKP.tex) {
+		dim("Its picture cannot be shown%s%s", SKP.why[0] ? ": " : "", SKP.why);
+		return;
+	}
+	float avail = igGetContentRegionAvail().x;
+	float k = avail / (float)SKP.w;
+	if (k * SKP.h > S(520))
+		k = S(520) / (float)SKP.h;
+	float w = k * SKP.w, h = k * SKP.h;
+	V2 a = igGetCursorScreenPos();
+	V2 b = v2(a.x + w, a.y + h);
+	igInvisibleButton("##skinpic", v2(w, h), 0);
+	bool hover = igIsItemHovered(0);
+	ImDrawList *dl = igGetWindowDrawList();
+	draw_checker(dl, a, b, S(8), 0xff595959, 0xff7a7a7a);
+	ImDrawList_AddImage(dl, texref(SKP.tex), a, b, v2(0, 0), v2(1, 1), 0xffffffff);
+	int cols = own->columns, rows = own->rows;
+	if (cols < 1 || rows < 1)
+		return;
+	float cw = w / cols, ch = h / rows;
+	for (int c = 1; c < cols; c++)
+		ImDrawList_AddLine(dl, v2(a.x + c * cw, a.y), v2(a.x + c * cw, b.y), 0x60ffffff, 1);
+	for (int r = 1; r < rows; r++)
+		ImDrawList_AddLine(dl, v2(a.x, a.y + r * ch), v2(b.x, a.y + r * ch), 0x60ffffff, 1);
+	for (int i = 0; i < SKP.nsq; i++) {
+		const struct rq_layout_square *q = &SKP.sq[i];
+		if (q->col < 0 || q->row < 0 || q->col >= cols || q->row >= rows)
+			continue;
+		V2 qa = v2(a.x + q->col * cw + 1, a.y + q->row * ch + 1), qb = v2(qa.x + cw - 2, qa.y + ch - 2);
+		/* cyan over a dark edge: seen on any picture's colours */
+		ImDrawList_AddRect(dl, qa, qb, 0xb0000000, 0, 3.5f, 0);
+		ImDrawList_AddRect(dl, qa, qb, 0xffffe040, 0, 1.5f, 0);
+	}
+	ImDrawList_AddRect(dl, v2(a.x - 1, a.y - 1), v2(b.x + 1, b.y + 1), 0x50ffffff, 0, 1, 0);
+	if (!hover)
+		return;
+	V2 m = igGetMousePos();
+	int col = (int)((m.x - a.x) / cw), row = (int)((m.y - a.y) / ch);
+	if (col < 0 || row < 0 || col >= cols || row >= rows)
+		return;
+	ImDrawList_AddRect(dl, v2(a.x + col * cw, a.y + row * ch), v2(a.x + (col + 1) * cw, a.y + (row + 1) * ch), 0xffffffff,
+	                   0, 2, 0);
+	char tip[900];
+	int n = snprintf(tip, sizeof tip, "[%d, %d]", col, row);
+	int found = 0;
+	for (int i = 0; i < SKP.nsq && n < (int)sizeof tip - 60; i++) {
+		const struct rq_layout_square *q = &SKP.sq[i];
+		bool dup = false;
+		for (int j = 0; j < i && !dup; j++)
+			dup = SKP.sq[j].col == q->col && SKP.sq[j].row == q->row && !strcmp(SKP.sq[j].what, q->what);
+		if (q->col == col && q->row == row && !dup)
+			n += snprintf(tip + n, sizeof tip - n, "%s%s", found++ ? ", " : ": ", q->what);
+	}
+	if (!found)
+		snprintf(tip + n, sizeof tip - n, ": not used by the room");
+	igSetTooltip("%s", tip);
+}
+
+/* A skin file of the mod's own opened alone: its base, its picture with its squares named, its floor
+ * tiles and props, and how a layout names it. */
+static void skin_facts(const struct mod_model *f)
+{
+	struct rq_layout_own own;
+	struct rq_layout_skin sk;
+	if (!f->skin_file || !rq_layout_own(f->skin_file, &own, &sk))
+		return;
+	const char *base = rq_layout_skin_name(own.base);
+	igSeparatorText("The skin file");
+	fact("Base", "%s: its rules (%s walls, its light map, its heights%s%s%s%s)", base ? base : "?",
+	     sk.rough ? "rough" : "straight", sk.water ? ", its water" : "", sk.sky ? ", its sky" : "",
+	     sk.drop ? ", its cliffs" : "", sk.stream ? ", its stream" : "");
+	if (own.picture)
+		fact("Picture", "%s, %d by %d pixels, %d by %d squares of %d", own.picture, own.picture_w, own.picture_h,
+		     own.columns, own.rows, own.square_px);
+	else
+		fact("Picture", "the %s skin's, from the game's files (%d by %d squares)", base ? base : "?", own.columns,
+		     own.rows);
+	char line[1200];
+	int n = 0;
+	struct rq_layout_tile_info ti;
+	for (int k = 0; rq_layout_own_floor(f->skin_file, k, &ti) && n < (int)sizeof line - 80; k++)
+		n += snprintf(line + n, sizeof line - n, "%s%s%s (%s)", k ? ", " : "", ti.name, k ? "" : " '.'", ti.pattern);
+	fact("Floor tiles", "%s", n ? line : "none");
+	struct rq_layout_prop_info pi;
+	int np = 0;
+	for (int k = 0; rq_layout_own_prop(f->skin_file, k, &pi); k++)
+		np++;
+	fact("Props", "%d, %d of its own %s", np, own.own_props, plural(own.own_props, "model's", "models'"));
+	for (int k = 0; rq_layout_own_prop(f->skin_file, k, &pi); k++) {
+		const char *how = !pi.free ? (pi.mesh ? "against a wall" : "a wall's square") : pi.top ? "on the top"
+		                                                                                     : "standing";
+		if (pi.file)
+			dim("  %s: %s, %s's %s%s%s", pi.name, how, pi.file, pi.node, pi.light ? ", lights the floor" : "",
+			    pi.scattered ? ", scattered" : "");
+		else
+			dim("  %s: %s, the %s skin's%s%s", pi.name, how, base ? base : "?", pi.light ? ", lights the floor" : "",
+			    pi.scattered ? ", scattered" : "");
+	}
+	skin_picture_make(f, &own, &sk);
+	dim("Its picture, the squares the room is drawn with outlined (the mouse names each):");
+	skin_picture(&own);
+	dim("Drawn in a room of samples: each floor tile in a block, each prop once%s.", f->sample_left ?
+	    "; its stairs (a ramp's) and a wall's prop wider than its cell left out" : "");
+	if (G.rq) {
+		igSeparatorText("From a mod");
+		dim("A layout names it by its path from the mod's folder:");
+		snprintf(line, sizeof line, "\"skin\": \"%s\"", own.path);
+		ui_lua_line("skin-file", line);
+	}
+}
+
 static void right_room(void)
 {
 	const struct mod_model *f = &T.file;
+	if (f->skin)
+		skin_facts(f);
 	if (f->layout)
 		layout_facts(f);
 	igSeparatorText("The room");
@@ -2632,7 +2802,7 @@ static void right_room(void)
 	     f->start_given ? "line's start" : "start");
 	igSeparatorText("Its markers");
 	room_marks_facts(f);
-	if (G.rq) {
+	if (G.rq && !f->skin) {
 		igSeparatorText("From a mod");
 		dim(f->layout ? "The layout in the mod's rooms folder, built by RQ MOD in its skin as a room of the mod's own:"
 		              : "The file in the mod's rooms folder, as a room of the mod's own:");
@@ -2652,7 +2822,8 @@ static void right_file(void)
 {
 	const struct mod_model *f = &T.file;
 	igSeparatorText(f->name);
-	fact("Kind", f->layout ? "A room of a mod's own, a layout of cells (built by RQ MOD's builder)"
+	fact("Kind", f->skin ? "A skin of a mod's own (a skin file), drawn in a room of samples by RQ MOD's builder"
+	             : f->layout ? "A room of a mod's own, a layout of cells (built by RQ MOD's builder)"
 	             : f->room ? "A room of a mod's own (glTF)" : "A model of a mod's own (glTF)");
 	fact("File", "%s", f->path);
 	fact("Size", "%.1f KB", f->bytes / 1024.0);

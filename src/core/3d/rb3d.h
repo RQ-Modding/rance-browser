@@ -449,4 +449,43 @@ bool rb3d_roundtrip(struct rb3d_view *game, struct rb3d_view *mod, const struct 
                     const struct rb3d_model *m, const char *glb_path, const char *from, struct cJSON *out,
                     char *err, size_t n);
 
+/* ---- a room built from a layout of cells (rb3d_layout.c), read without OpenGL ---- */
+
+struct rq_layout;
+struct rq_layout_game;
+struct rq_glb;
+
+/* A layout's problem as RQ MOD gives it: an error refuses the layout, a note leaves something out.
+ * Its cell (x and z as rq.dungeon.grid counts them) is the first "cell X,Z" its text names, or -1. */
+struct rb3d_layout_problem {
+	bool error;
+	char *text;          /* UTF-8, with its place in the layout */
+	const char *what;    /* its kind, a fixed text */
+	int x, z;
+};
+
+struct rb3d_layout_result {
+	struct rb3d_layout_problem *problems;   /* in the order RQ MOD finds them */
+	int nproblems, nerrors, nnotes;
+	bool taken;          /* RQ MOD takes the layout: built, read as a room, no error */
+	bool built;          /* the builder built a room */
+	int floor, reached;  /* the walk mesh's floor cells and those the start reaches (taken) */
+	struct rq_layout *layout;   /* the built layout and the room read from it (rq_layout.h, rq_glb.h), */
+	struct rq_glb *glb;         /* for a view to draw; NULL when not built or not read */
+	double ms;           /* the check's time, in milliseconds */
+};
+
+/* Builds a layout (json of size bytes; name its path from the mod's folder, "rooms/crypt.json") and
+ * checks it as RQ MOD does at rq.dungeon.room's call with no markers of the call's: the builder
+ * with red's pictures and props (red: the game's ReignData.red, opened; NULL leaves the props out,
+ * with notes), the room it built read as a room's file, the skin's picture looked for, the
+ * markers checked against the cells, then the walk mesh's errors the cells missed. No picture is
+ * decoded. Whether RQ MOD takes it; *out holds the rest (rb3d_layout_result_free). */
+bool rb3d_layout_check(struct aar_archive *red, const void *json, size_t size, const char *name,
+                       struct rb3d_layout_result *out);
+void rb3d_layout_result_free(struct rb3d_layout_result *r);
+/* The builder's calls on red, as RQ MOD's on the game's ReignData.red (red must outlive the rooms
+ * built with them). */
+void rb3d_layout_game(struct aar_archive *red, struct rq_layout_game *out);
+
 #endif /* RB3D_H */

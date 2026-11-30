@@ -138,7 +138,8 @@ if have_3d
          'src/core/3d/model.c', 'src/core/3d/mpr.c',
          'src/core/3d/collision.c', 'src/core/3d/reign.c', 'src/core/3d/renderer.c',
          'src/core/3d/particle.c', 'src/core/3d/s3de.c', 'src/core/3d/rq_textures.c',
-         'src/core/3d/rq_glb.c', 'src/core/3d/rb3d_roundtrip.c'] + rb3d_shaders,
+         'src/core/3d/rq_glb.c', 'src/core/3d/rb3d_roundtrip.c', 'src/core/3d/rq_layout.c',
+         'src/core/3d/rb3d_layout.c'] + rb3d_shaders,
         # -Wno-maybe-uninitialized: the later engines' effects (s3de.c) set vectors in a switch.
         c_args : c_warnings + ['-Wno-maybe-uninitialized'],
         # cgltf (MIT, third_party/cgltf): a mod's glTF model, read as RQ MOD reads it (rq_glb.c).

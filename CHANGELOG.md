@@ -100,6 +100,10 @@ so, and the export's files kept whole through Blender.
   written as MASK at 0.5 or BLEND, which a mod's model would have drawn among the blended meshes.
 - The release zip carries cgltf's MIT notice (`licenses/cgltf/LICENSE`); CREDITS.md names cgltf 1.15
   and the copy of RQ MOD's reader.
+- **The 3D library builds a room from a layout of cells** (RQ MOD 2.75.0's `rq.dungeon.room` with a
+  `layout`) with a copy of RQ MOD's builder on the player's game files, and checks it as RQ MOD
+  checks one at its call (`rb3d_layout_check`), for RQ Map Editor, which takes the library. The
+  browser itself does not open a layout yet.
 
 ## 1.4.1 (not released)
 

@@ -763,36 +763,24 @@ static void shot_frame(void)
 /* Rance's figure at the room's start, as the game makes the party's figure on a quest's map (the
  * model table's 200, at its size, facing as the start faces, playing its idle); none when it is off
  * or the start is on no floor. */
-static void place_figure(void)
-{
-	char err[512] = "";
-	float at[3];
-	int fig;
-	const char *mot;
-	struct rb3d_play play;
-	float scale;
-	struct rq_glb_marks marks;
-	if (!T.figure || !T.v || !mod_model_room_marks(&T.file, &marks) || !rb3d_view_room_start(T.v, at) ||
-	    !rb3d_list_figure(&T.l, &fig, &mot, &play, &scale)) {
-		rb3d_view_figure(T.v, NULL, 1, NULL, 'S', NULL, NULL, NULL, 0);
-		return;
-	}
-	if (!rb3d_view_figure(T.v, T.l.m[fig].path, scale, at, marks.facing, mot, mot ? &play : NULL, err, sizeof err))
-		snprintf(T.err, sizeof T.err, "Rance's figure (%s): %s", T.l.m[fig].folder, err);
-}
-
 /* A room's cells and markers on the view, as the file has them (with the lines' start when it has
- * none), and Rance at its start. */
+ * none), and Rance at its start (the 3D library's rb3d_view_room_show, as RQ Map Editor shows a room). */
 static void place_room(void)
 {
 	struct rq_glb_marks marks;
 	if (!T.v || !T.file.room || !T.file.cells || !mod_model_room_marks(&T.file, &marks)) {
 		if (T.v)
-			rb3d_view_set_room(T.v, NULL, NULL, NULL);
+			rb3d_view_room_show(T.v, NULL, NULL, NULL, false, NULL, 0);
 		return;
 	}
-	rb3d_view_set_room(T.v, T.file.cells, T.file.heights, &marks);
-	place_figure();
+	char err[700] = "";
+	if (!rb3d_view_room_show(T.v, T.file.glb, &marks, &T.l, T.figure, err, sizeof err))
+		snprintf(T.err, sizeof T.err, "%s", err);
+}
+
+static void place_figure(void)
+{
+	place_room();
 }
 
 /* The model file in the view, once unload() has run. again: the file read again after a change, on the

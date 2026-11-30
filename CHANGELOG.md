@@ -104,6 +104,13 @@ so, and the export's files kept whole through Blender.
   `layout`) with a copy of RQ MOD's builder on the player's game files, and checks it as RQ MOD
   checks one at its call (`rb3d_layout_check`), for RQ Map Editor, which takes the library. The
   browser itself does not open a layout yet.
+- **The room view is the 3D library's** (`rb3d_view_room_load`, `rb3d_view_room_show`), so RQ Map
+  Editor draws a room as the 3D tab does: the room loaded as RQ MOD loads a mod's room, its cells
+  and markers over it, and Rance on the start. For a program that builds a room again after each
+  change, the builder's calls can keep the game's pictures (`rb3d_layout_game_kept`: each decoded at
+  the first load that asks for it, a copy at each load after; `rb3d_layout_check_with` builds with
+  them), and `rb3d_room_cells` reads a game room's floor cells from its walk mesh, as RQ MOD finds a
+  room's floor. The 3D tab draws as before.
 
 ## 1.4.1 (not released)
 

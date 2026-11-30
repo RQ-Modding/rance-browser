@@ -210,6 +210,22 @@ struct rq_glb *rb3d_open_moves(struct aar_archive *red, const struct rb3d_model 
 struct rq_glb_marks;
 void rb3d_view_set_room(struct rb3d_view *v, const uint8_t *cells, const float *height,
                         const struct rq_glb_marks *marks);
+/* A room's cells across and down: the game's grid, as rq.dungeon.grid counts it. */
+#define RB3D_ROOM_CELLS 50
+/* The path a view loads a mod's room from: RQ MOD's mark for one, under the rooms' folder. */
+#define RB3D_MOD_ROOM_PATH "Data\\PolyData\\Map\\*g1\\mod_room"
+/* A mod's room in the view, as RQ MOD's engine builds one: glb (rq_glb_open_room's, or the room a
+ * layout built, with its pictures' makers) loaded at RB3D_MOD_ROOM_PATH (rb3d_set_mod_model; glb
+ * stays the caller's while the view may load it again). False with a message when it does not load. */
+bool rb3d_view_room_load(struct rb3d_view *v, struct rq_glb *glb, char *err, size_t n);
+/* The room's cells and markers on the view (rb3d_view_set_room), the cells and their heights as
+ * rq_glb_room_cells gives them for marks (the room's own when NULL), and Rance's figure at its start
+ * (rb3d_list_figure's, at its size, facing as the start faces, playing its idle) when figure is true
+ * and l has it, else none. False with a message when the figure does not load; the cells are shown. */
+struct rb3d_list;
+bool rb3d_view_room_show(struct rb3d_view *v, const struct rq_glb *glb, const struct rq_glb_marks *marks,
+                         const struct rb3d_list *l, bool figure, char *err, size_t n);
+
 /* Where the party stands at a room's start: the centre of the start's cell on the walk mesh, in the
  * world (the room's space through its place, y up, metres). False without a room's start on the
  * floor. */
@@ -484,8 +500,25 @@ struct rb3d_layout_result {
 bool rb3d_layout_check(struct aar_archive *red, const void *json, size_t size, const char *name,
                        struct rb3d_layout_result *out);
 void rb3d_layout_result_free(struct rb3d_layout_result *r);
+/* rb3d_layout_check with the builder's calls given (NULL leaves the props out): game, and its ctx,
+ * outlive the results, whose room (out->glb) a view may load. rb3d_layout_check gives calls on red
+ * that last as long as the program. */
+bool rb3d_layout_check_with(struct aar_archive *red, const struct rq_layout_game *game, const void *json, size_t size,
+                            const char *name, struct rb3d_layout_result *out);
 /* The builder's calls on red, as RQ MOD's on the game's ReignData.red (red must outlive the rooms
  * built with them). */
 void rb3d_layout_game(struct aar_archive *red, struct rq_layout_game *out);
+/* The same calls with the pictures kept, for a program that builds and loads a room again and again:
+ * each of the game's pictures decoded at the first load that asks for it and a copy handed to each
+ * load after (no picture is tried on it, as rb3d_layout_game's RE_mod_texture would). The bytes the
+ * kept pictures take; rb3d_layout_game_drop lets them go (the calls still work, decoding again). */
+void rb3d_layout_game_kept(struct aar_archive *red, struct rq_layout_game *out);
+size_t rb3d_layout_game_kept_bytes(const struct rq_layout_game *g);
+void rb3d_layout_game_drop(struct rq_layout_game *g);
+/* A game room's floor cells (folder: its folder in the archive, "Data\\PolyData\\Map\\mapE_news01"):
+ * cells[x + RB3D_ROOM_CELLS * z] 1 where its walk mesh (the model's mesh "collision", as the engine
+ * takes it) is under the cell's centre, 0 elsewhere, x and z as rq.dungeon.grid counts them. The
+ * floor cells, or -1 when the room has no model or no walk mesh. */
+int rb3d_room_cells(struct aar_archive *red, const char *folder, uint8_t *cells);
 
 #endif /* RB3D_H */

@@ -721,7 +721,7 @@ static bool draw_room(struct rb3d_view *v, const struct mod_model *m, const stru
 {
 	struct rq_glb_marks marks;
 	mod_model_room_marks(m, &marks);
-	rb3d_view_set_room(v, m->cells, m->heights, &marks);
+	rb3d_view_room_show(v, m->glb, &marks, NULL, false, NULL, 0);
 	struct rb3d_draw d;
 	rb3d_draw_default(&d, RB3D_MAP);
 	d.cells = d.marks = d.walk = true;
@@ -752,9 +752,9 @@ static bool draw_room(struct rb3d_view *v, const struct mod_model *m, const stru
 	struct rb3d_play play;
 	float scale;
 	if (l && rb3d_list_figure(l, &fig, &mot, &play, &scale)) {
-		char ferr[600];
-		if (!rb3d_view_figure(v, l->m[fig].path, scale, at, marks.facing, mot, &play, ferr, sizeof ferr)) {
-			snprintf(err, n, "Rance's figure (%s) did not stand on the room: %s", l->m[fig].folder, ferr);
+		char ferr[700];
+		if (!rb3d_view_room_show(v, m->glb, &marks, l, true, ferr, sizeof ferr)) {
+			snprintf(err, n, "%s did not stand on the room", ferr);
 			return false;
 		}
 		cJSON_AddStringToObject(o, "figure", l->m[fig].folder);

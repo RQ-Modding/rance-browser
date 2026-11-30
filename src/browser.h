@@ -256,7 +256,8 @@ struct mod_model {
 	int start_x, start_z;
 	int given_errors;         /* with that start: RQ MOD's errors for the call the line makes */
 };
-/* The path the 3D view loads a mod's room from: RQ MOD's mark for one, under the rooms' folder. */
+/* The path the 3D view loads a mod's room from: RQ MOD's mark for one, under the rooms' folder (the
+ * 3D library's RB3D_MOD_ROOM_PATH). */
 #define MOD_ROOM_PATH "Data\\PolyData\\Map\\*g1\\mod_room"
 /* The path the 3D view loads a mod's model from (rb3d_set_mod_model): RQ MOD's mark for one. */
 #define MOD_MODEL_PATH "Data\\PolyData\\Chara\\*g1\\mod_model"

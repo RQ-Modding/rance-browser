@@ -93,6 +93,128 @@ void rb3d_layout_game(struct aar_archive *red, struct rq_layout_game *out)
 	out->free_model = game_free_model;
 }
 
+/* The calls with the pictures kept: each picture decoded at the first load that asks for it, a copy
+ * of it handed out at each load after. */
+struct kept {
+	struct aar_archive *red;
+	int n, cap;
+	struct kept_picture {
+		char *key;           /* folder\name, in the archive's bytes */
+		struct cg *cg;       /* NULL: the archive has no such picture */
+	} *p;
+};
+
+static struct cg *cg_copy(const struct cg *src)
+{
+	struct cg *cg = xcalloc(1, sizeof *cg);
+	size_t size = (size_t)src->metrics.w * (size_t)src->metrics.h * 4;
+	cg->type = src->type;
+	cg->metrics = src->metrics;
+	cg->pixels = xmalloc(size ? size : 1);
+	memcpy(cg->pixels, src->pixels, size);
+	return cg;
+}
+
+static struct cg *kept_picture(void *ctx, const char *folder, const char *name)
+{
+	struct kept *k = ctx;
+	char key[640];
+	snprintf(key, sizeof key, "%s\\%s", folder, name);
+	for (int i = 0; i < k->n; i++)
+		if (!strcmp(k->p[i].key, key))
+			return k->p[i].cg ? cg_copy(k->p[i].cg) : NULL;
+	struct archive_data *dfile = k->red ? RE_get_aar_entry(&k->red->ar, folder, name, "") : NULL;
+	struct cg *cg = dfile ? cg_load_data(dfile) : NULL;
+	if (dfile)
+		archive_free_data(dfile);
+	if (k->n == k->cap) {
+		k->cap = k->cap ? k->cap * 2 : 8;
+		k->p = xrealloc(k->p, (size_t)k->cap * sizeof *k->p);
+	}
+	k->p[k->n].key = xstrdup(key);
+	k->p[k->n].cg = cg;
+	k->n++;
+	return cg ? cg_copy(cg) : NULL;
+}
+
+static int kept_alpha(void *ctx, const char *folder, const char *name)
+{
+	return game_alpha(((struct kept *)ctx)->red, folder, name);
+}
+
+static struct pol *kept_model(void *ctx, const char *folder)
+{
+	return game_model(((struct kept *)ctx)->red, folder);
+}
+
+void rb3d_layout_game_kept(struct aar_archive *red, struct rq_layout_game *out)
+{
+	struct kept *k = xcalloc(1, sizeof *k);
+	k->red = red;
+	out->ctx = k;
+	out->picture = kept_picture;
+	out->picture_alpha = kept_alpha;
+	out->model = kept_model;
+	out->free_model = game_free_model;
+}
+
+size_t rb3d_layout_game_kept_bytes(const struct rq_layout_game *g)
+{
+	const struct kept *k = g && g->picture == kept_picture ? g->ctx : NULL;
+	size_t bytes = 0;
+	for (int i = 0; k && i < k->n; i++)
+		if (k->p[i].cg)
+			bytes += (size_t)k->p[i].cg->metrics.w * (size_t)k->p[i].cg->metrics.h * 4;
+	return bytes;
+}
+
+void rb3d_layout_game_drop(struct rq_layout_game *g)
+{
+	struct kept *k = g && g->picture == kept_picture ? g->ctx : NULL;
+	if (!k)
+		return;
+	for (int i = 0; i < k->n; i++) {
+		free(k->p[i].key);
+		cg_free(k->p[i].cg);
+	}
+	free(k->p);
+	k->p = NULL;
+	k->n = k->cap = 0;
+}
+
+/* A game room's floor cells: its model's walk mesh (the mesh "collision", as the engine takes it)
+ * under each cell's centre, as RQ MOD's reader finds a room's floor (x 4 m a cell east, z 4 m a cell
+ * north, the model's z running south). */
+int rb3d_room_cells(struct aar_archive *red, const char *folder, uint8_t *cells)
+{
+	struct pol *pol = game_model(red, folder);
+	int floor = -1;
+	memset(cells, 0, RB3D_ROOM_CELLS * RB3D_ROOM_CELLS);
+	if (!pol)
+		return -1;
+	for (uint32_t i = 0; i < pol->nr_meshes; i++) {
+		struct pol_mesh *mesh = pol->meshes[i];
+		if (!mesh || !mesh->name || strcmp(mesh->name, "collision"))
+			continue;
+		struct collider *col = collider_create(mesh);
+		if (!col)
+			break;
+		floor = 0;
+		for (int z = 0; z < RB3D_ROOM_CELLS; z++)
+			for (int x = 0; x < RB3D_ROOM_CELLS; x++) {
+				vec2 at = { 4.f * x + 2.f, -(4.f * z + 2.f) };
+				if (collider_find(col, at) >= 0) {
+					cells[x + RB3D_ROOM_CELLS * z] = 1;
+					floor++;
+				}
+			}
+		collider_free(col);
+		break;
+	}
+	pol_free(pol);
+	return floor;
+}
+
 /* The first "cell X,Z" (or "cell X, Z") a problem's text names. */
 static void find_cell(const char *text, int *x, int *z)
 {
@@ -159,7 +281,15 @@ static void add(struct rb3d_layout_result *r, bool error, const char *what, cons
 bool rb3d_layout_check(struct aar_archive *red, const void *json, size_t size, const char *name,
                        struct rb3d_layout_result *out)
 {
-	struct rq_layout_game game;
+	/* the makers of a result's room keep a pointer to the calls: these live as long as the program */
+	static struct rq_layout_game game;
+	rb3d_layout_game(red, &game);
+	return rb3d_layout_check_with(red, red ? &game : NULL, json, size, name, out);
+}
+
+bool rb3d_layout_check_with(struct aar_archive *red, const struct rq_layout_game *game, const void *json, size_t size,
+                            const char *name, struct rb3d_layout_result *out)
+{
 	struct rq_glb_report rep = { 0 };
 	struct rq_layout_info li;
 	const struct rq_glb_marks *marks;
@@ -168,9 +298,8 @@ bool rb3d_layout_check(struct aar_archive *red, const void *json, size_t size, c
 	uint64_t t0 = SDL_GetPerformanceCounter();
 
 	memset(out, 0, sizeof *out);
-	rb3d_layout_game(red, &game);
 	/* model_layout_stage: the layout built, the room it built read as a room's file */
-	out->layout = rq_layout_build(json, size, name, red ? &game : NULL, NULL, &rep);
+	out->layout = rq_layout_build(json, size, name, game, NULL, &rep);
 	take(out, &rep, true);
 	if (!out->layout)
 		goto done;

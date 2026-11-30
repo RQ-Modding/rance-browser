@@ -111,6 +111,11 @@ so, and the export's files kept whole through Blender.
   the first load that asks for it, a copy at each load after; `rb3d_layout_check_with` builds with
   them), and `rb3d_room_cells` reads a game room's floor cells from its walk mesh, as RQ MOD finds a
   room's floor. The 3D tab draws as before.
+- **The builder's copy takes a natural skin's walls by hand**, as RQ MOD 2.75.0 does: a layout's
+  `rough` (how much the walls vary, 0 straight on the cells' sides to 2), `seed` (another draw of the
+  layout) and `corners` (a corner of the floor's outline placed by hand, checked as the draw is), and
+  `rq_layout_corners` gives each corner of the outline as the builder drew it, for RQ Map Editor's
+  handles. A layout without them builds as before, byte for byte.
 
 ## 1.4.1 (not released)
 

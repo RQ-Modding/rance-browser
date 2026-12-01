@@ -212,8 +212,10 @@ so the profile gives its columns the names of the game's own fields, in English.
   have the text in any cell. A click on a column's title sorts by it (numbers as numbers), a second
   the other way, a third back to the file's order.
 - A cell that names one of the game's files shows it: a CG's picture beside its name (by its name,
-  or its number where the profile says so), a track, a voice or a 3D model's folder, in blue, opening
-  it in its tab. Pick a row to see every cell of it at the right, with its pictures larger.
+  or its number where the profile says so), a track, a voice or a 3D model's folder (its picture
+  beside it too: a monster or a map's prop as the 3D tab first shows it, a room from above, a fight
+  background by the fight's camera), in blue, opening it in its tab. Pick a row to see every cell of
+  it at the right, with its pictures larger.
 - **Save the table (.tsv)...** saves the table, or the rows a search keeps in the order shown, as TSV
   in UTF-8 with the columns' names on its first line, for a spreadsheet or a wiki. **Save all the
   tables...** saves each one into a folder per file.

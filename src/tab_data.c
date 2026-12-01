@@ -117,8 +117,8 @@ static void make_widths(const struct dt_table *t)
 		float w = igCalcTextSize(t->cols[c].name, NULL, false, -1).x + S(24);
 		for (int r = 0; r < t->nrows && r < 40; r++) {
 			float cw = igCalcTextSize(data_cell(t, r, c), NULL, false, -1).x + S(12);
-			if (t->cols[c].link == DL_CG || t->cols[c].link == DL_CG_NO)
-				cw += S(30);
+			if (t->cols[c].link == DL_CG || t->cols[c].link == DL_CG_NO || t->cols[c].link == DL_3D)
+				cw += S(30);   /* the picture before the text */
 			w = cw > w ? cw : w;
 		}
 		D.widths[c] = w < S(40) ? S(40) : w > S(320) ? S(320) : w;
@@ -135,12 +135,38 @@ static int pos_of(int row)
 
 /* ---- the files a cell names ---- */
 
-static bool has_cg_column(const struct dt_table *t)
+/* A column whose cells show a picture: a CG's, or a 3D model's. */
+static bool has_pic_column(const struct dt_table *t)
 {
 	for (int c = 0; c < t->ncols; c++)
-		if (t->links && (t->cols[c].link == DL_CG || t->cols[c].link == DL_CG_NO))
+		if (t->links && (t->cols[c].link == DL_CG || t->cols[c].link == DL_CG_NO || t->cols[c].link == DL_3D))
 			return true;
 	return false;
+}
+
+/* A 3D folder's kind, from its column's list ("Chara,Etc") by the place data_link gives. */
+static const char *link_kind(const struct dt_table *t, int col, int at, char *buf, size_t n)
+{
+	snprintf(buf, n, "%s", t->cols[col].arg ? t->cols[col].arg : "");
+	char *kind = buf;
+	for (int k = 0; k < at && kind; k++) {
+		kind = strchr(kind, ',');
+		if (kind)
+			kind++;
+	}
+	if (!kind)
+		return "";
+	char *end = strchr(kind, ',');
+	if (end)
+		*end = 0;
+	return kind;
+}
+
+/* A 3D folder's picture: px by px, kept once drawn (the 3D tab draws it at the end of a frame). */
+static struct thumb *model_pic(const struct dt_table *t, int row, int col, int at, int px)
+{
+	char kind[64];
+	return tab3d_folder_pic(link_kind(t, col, at, kind, sizeof kind), data_cell(t, row, col), px);
 }
 
 /* Opens the file a cell names in its tab. */
@@ -163,13 +189,9 @@ static void open_link(const struct dt_table *t, int row, int col)
 		UI.want_tab = TAB_VOICES;
 		break;
 	case DL_3D: {
-		/* the kind that has it, from the column's list ("Chara,Etc") */
-		char kinds[64], name[512];
-		snprintf(kinds, sizeof kinds, "%s", t->cols[col].arg ? t->cols[col].arg : "");
-		char *kind = strtok(kinds, ",");
-		for (int k = 0; kind && k < at; k++)
-			kind = strtok(NULL, ",");
-		snprintf(name, sizeof name, "%s/%s", kind ? kind : "", data_cell(t, row, col));
+		/* the kind that has it, from the column's list */
+		char kind[64], name[512];
+		snprintf(name, sizeof name, "%s/%s", link_kind(t, col, at, kind, sizeof kind), data_cell(t, row, col));
 		if (tab3d_select_name(name))
 			UI.want_tab = TAB_3D;
 		else
@@ -202,9 +224,9 @@ static void tip_text(const char *text, bool cut)
 	igEndTooltip();
 }
 
-/* A cell: its text, and the file it names (a CG's picture before it), in the links' colour and
- * clickable. Its text's first line only, so every row is as tall as the clipper counts it; the row
- * on the right shows it whole. */
+/* A cell: its text, and the file it names (a CG's or a 3D model's picture before it), in the links'
+ * colour and clickable. Its text's first line only, so every row is as tall as the clipper counts it;
+ * the row on the right shows it whole. */
 static void cell(const struct dt_table *t, int row, int col, float rh)
 {
 	const char *text = data_cell(t, row, col);
@@ -212,8 +234,8 @@ static void cell(const struct dt_table *t, int row, int col, float rh)
 	bool cut = text[len] != 0;
 	int at = data_link(t, row, col);
 	int link = t->cols[col].link;
-	if (at >= 0 && (link == DL_CG || link == DL_CG_NO)) {
-		struct thumb *th = pics_thumb(PK_CG, at);
+	if (at >= 0 && (link == DL_CG || link == DL_CG_NO || link == DL_3D)) {
+		struct thumb *th = link == DL_3D ? model_pic(t, row, col, at, (int)S(64)) : pics_thumb(PK_CG, at);
 		V2 pos = igGetCursorScreenPos();
 		float box = rh - S(4);
 		if (th && th->tex)
@@ -258,7 +280,7 @@ static void table_view(void)
 	/* Each row exactly rh tall, the height the clipper counts: the table adds its cell padding above
 	 * and below the row's selectable, and a row taller than rh would leave the table's last rows past
 	 * its end, out of reach of its scroll bar. */
-	float rh = has_cg_column(t) ? S(30) : igGetTextLineHeightWithSpacing() + S(2);
+	float rh = has_pic_column(t) ? S(30) : igGetTextLineHeightWithSpacing() + S(2);
 	float sel_h = rh - 2 * igGetStyle()->CellPadding.y;
 	ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY |
 	                        ImGuiTableFlags_ScrollX | ImGuiTableFlags_Resizable | ImGuiTableFlags_Sortable |
@@ -485,6 +507,14 @@ static void row_details(void)
 				igTextDisabled("Track %d%s%s", G.music[at].shown_no, G.music[at].name ? ": " : "", G.music[at].name ? G.music[at].name : "");
 			} else if (link == DL_VOICE) {
 				igTextDisabled("Voice %d", G.voices[at].shown_no);
+			} else if (link == DL_3D) {
+				struct thumb *th = model_pic(t, D.row, c, at, (int)S(160));
+				V2 pos = igGetCursorScreenPos();
+				igDummy(v2(S(160), S(160)));
+				if (th && th->tex)
+					draw_fit_image(th->tex, th->w, th->h, pos, S(160));
+				char kind[64];
+				igTextDisabled("%s/%s", link_kind(t, c, at, kind, sizeof kind), text);
 			}
 			char bid[96];
 			snprintf(bid, sizeof bid, "%s##o%d", open_words(link), c);
@@ -536,6 +566,7 @@ void tab_data(void)
 		igPopTextWrapPos();
 	}
 	igEndChild();
+	tab3d_pics_make();   /* the 3D pictures this frame asked for, about 12 ms of them */
 }
 
 /* --shot data: a table by its place in the list (from 0) or its name or title, with a search over

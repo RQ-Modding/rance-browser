@@ -258,7 +258,9 @@ so, and the export's files kept whole through Blender.
   whole with its pictures larger. A cell that names one of the game's files shows it and opens it in
   its tab: a CG by its name in the archive (with the archive's own prefix, Rance 03's `trim_` and
   Rance 01's `_`, or the one the profile gives) or by its number, a track, a voice, a 3D model's
-  folder (`data_has_model`). **Save the table (.tsv)...** saves it, or the rows a search keeps in
+  folder (`data_has_model`) with its picture too (`tab3d_folder_pic`, as the Names tab's
+  `tab3d_model_pic` draws a monster: a monster or a map's prop alone on its first frame, a room from
+  above at an angle, a fight background by the fight's camera). **Save the table (.tsv)...** saves it, or the rows a search keeps in
   the order shown, as UTF-8 TSV with the columns' names first; **Save all the tables...** each into a
   folder per file. Every table appears for every game; a game with none says so.
 - **The profiles name the tables** (`games/README.md`): `table` (an English title), `columns` and
@@ -280,7 +282,11 @@ so, and the export's files kept whole through Blender.
   first opens (Rance Quest 13.4 ms, Rance VI 9.3, Sengoku Rance 2.2, Rance 02 0.6). A search over
   the largest table (Rance 03's 17,913 voices' loops) 2.1 ms at each change of its text, a sort 10
   to 21 ms at a click, a frame of the table 0.03 to 0.12 ms (its rows clipped; 0.9 to 2.5 ms on the
-  first frame of a table, its columns measured).
+  first frame of a table, its columns measured). A 3D folder's picture is drawn once, when its row
+  first shows, and kept (16 KB a picture in the list, 100 KB the row's): at 64 by 64, a monster in 3
+  to 19 ms, a map's prop in 0.4 to 2.3, a room in 11 to 36, a fight background in 4 to 88, the row's
+  at 160 by 160 in 39 to 66 ms; about 12 ms of them a frame, so a first scroll over rooms or
+  backgrounds runs a few frames at 26 to 88 ms for about half a second.
 
 ## 1.4.1 (not released)
 

@@ -54,6 +54,7 @@ bool tab3d_texture_line(const char *raw, char *out, size_t n)
 bool tab3d_has_view(void) { return false; }
 const char *tab3d_model_folder(int model) { (void)model; return NULL; }
 struct thumb *tab3d_model_pic(int model, int px) { (void)model; (void)px; return NULL; }
+struct thumb *tab3d_folder_pic(const char *kind, const char *folder, int px) { (void)kind; (void)folder; (void)px; return NULL; }
 void tab3d_pics_make(void) { }
 bool tab3d_pics_idle(void) { return true; }
 void tab3d_open_model(int model) { (void)model; }
@@ -4437,10 +4438,13 @@ const char *tab3d_error(void)
 
 /* ---- the Names tab's pictures of a model ---- */
 
-/* A picture asked by the Names tab, drawn by a view of its own so the tab's model stays as it is. Each
- * is allocated apart, so a thumbnail handed out stays where it is. */
+/* A picture asked by the Names tab (a MonsterInfo entry's model) or the Data tab (a folder of any kind),
+ * drawn by a view of its own so the tab's model stays as it is. Each is allocated apart, so a thumbnail
+ * handed out stays where it is. */
 struct model_pic {
-	int model, px;
+	int model;               /* a MonsterInfo entry's model number, or -1 for a folder's picture */
+	int k;                   /* the list's model, for a folder's picture */
+	int px;
 	struct thumb t;          /* state 1 asked, 2 drawn, 3 none */
 };
 
@@ -4470,13 +4474,14 @@ const char *tab3d_model_folder(int model)
 	return k >= 0 ? T.l.m[k].folder : NULL;
 }
 
-struct thumb *tab3d_model_pic(int model, int px)
+/* The picture asked for by an entry's model or (model -1) by the list's model k: the one kept, else a
+ * new one asked. */
+static struct thumb *ask_pic(int model, int k, int px)
 {
-	init();
 	for (int i = 0; i < P.n; i++)
-		if (P.p[i]->model == model && P.p[i]->px == px)
+		if (P.p[i]->model == model && (model >= 0 || P.p[i]->k == k) && P.p[i]->px == px)
 			return P.p[i]->t.state == 3 ? NULL : &P.p[i]->t;
-	if (P.no_view || !G.f.red || px < 8 || model_index(model) < 0)
+	if (P.no_view || !G.f.red || px < 8 || k < 0)
 		return NULL;
 	if (P.n == P.cap) {
 		P.cap = P.cap ? P.cap * 2 : 64;
@@ -4484,6 +4489,7 @@ struct thumb *tab3d_model_pic(int model, int px)
 	}
 	struct model_pic *mp = xcalloc(1, sizeof *mp);
 	mp->model = model;
+	mp->k = k;
 	mp->px = px;
 	mp->t.state = 1;
 	P.p[P.n++] = mp;
@@ -4491,11 +4497,28 @@ struct thumb *tab3d_model_pic(int model, int px)
 	return &mp->t;
 }
 
-/* Draws a picture asked for: the model alone, on the frame a fight puts its idle (slot 0) on, from where
- * the 3D tab first shows a monster, on nothing. False when it does not load or draw. */
+struct thumb *tab3d_model_pic(int model, int px)
+{
+	init();
+	return ask_pic(model, model_index(model), px);
+}
+
+struct thumb *tab3d_folder_pic(const char *kind, const char *folder, int px)
+{
+	init();
+	for (int k = 0; k < RB3D_NKINDS; k++)
+		if (!strcasecmp(kind, rb3d_kind_folders[k]))
+			return ask_pic(-1, rb3d_list_find(&T.l, k, folder), px);
+	return NULL;
+}
+
+/* Draws a picture asked for, as the 3D tab first shows the model: a monster or a prop alone, on the
+ * frame a fight puts its entry's idle (slot 0) on, or a prop on the first frame the map shows, on
+ * nothing; a room from above at an angle, cut to what is drawn; a fight background by the fight's
+ * camera. False when it does not load or draw. */
 static bool draw_pic(struct model_pic *mp)
 {
-	int k = model_index(mp->model);
+	int k = mp->model >= 0 ? model_index(mp->model) : mp->k;
 	if (k < 0)
 		return false;
 	const struct rb3d_model *m = &T.l.m[k];
@@ -4514,7 +4537,10 @@ static bool draw_pic(struct model_pic *mp)
 	}
 	if (!rb3d_view_load(P.v, m->path, err, sizeof err))
 		return false;
-	const struct rb3d_entry *e = rb3d_list_entry(&T.l, mp->model);
+	/* a folder's picture: its first MonsterInfo entry's motions */
+	const struct rb3d_entry *e = mp->model >= 0 ? rb3d_list_entry(&T.l, mp->model)
+	                           : m->entry >= 0 ? rb3d_list_entry(&T.l, m->entry) : NULL;
+	bool moved = false;
 	for (int i = 0; e && i < e->nmotions; i++) {
 		const struct rb3d_motion *mo = &e->motions[i];
 		int mot = mo->slot == 0 ? rb3d_model_mot(m, mo->data) : -1;
@@ -4526,11 +4552,23 @@ static bool draw_pic(struct model_pic *mp)
 			rb3d_fight_play(mo, &play);
 			rb3d_view_play(P.v, &play);
 		}
+		moved = true;
 		break;
 	}
+	if (!moved && m->object >= 0 && m->nmots) {
+		/* a map's prop, as the map shows it (make_choices) */
+		int mot = rb3d_model_mot(m, m->folder);
+		if (rb3d_view_motion(P.v, m->mots_raw[mot < 0 ? 0 : mot], err, sizeof err)) {
+			struct rb3d_play play;
+			rb3d_map_play(m, &play);
+			rb3d_view_play(P.v, &play);
+		}
+	}
+	int kind = mp->model >= 0 || m->kind == RB3D_ETC ? RB3D_CHARA : m->kind;
 	struct rb3d_draw d;
-	rb3d_draw_default(&d, RB3D_CHARA);
-	d.back = RB3D_BACK_ALPHA;
+	rb3d_draw_default(&d, kind);
+	if (kind != RB3D_BG)
+		d.back = RB3D_BACK_ALPHA;   /* a background fills the view: on black, as the 3D tab draws it */
 	/* the clock stands at 0: the frame the play put it on */
 	if (!rb3d_view_draw(P.v, 0, &d, err, sizeof err))
 		return false;

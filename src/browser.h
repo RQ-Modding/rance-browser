@@ -200,6 +200,10 @@ const char *tab3d_model_folder(int model);
  * it, seen as the 3D tab first shows a monster. Asked here, drawn by tab3d_pics_make (the thumbnail's
  * tex is 0 until then) and kept; NULL when it has none. */
 struct thumb *tab3d_model_pic(int model, int px);
+/* For the Data tab, a folder's picture at px by px pixels ("Chara", "Map", "BG", "Etc"): a monster or a
+ * prop as above (a prop as the map first shows it), a room from above at an angle, a fight background
+ * by the fight's camera. Asked and kept as tab3d_model_pic's; NULL when the game has no such folder. */
+struct thumb *tab3d_folder_pic(const char *kind, const char *folder, int px);
 void tab3d_pics_make(void);                /* draws pictures asked for, about 12 ms of them a call */
 bool tab3d_pics_idle(void);                /* none asked and not yet drawn */
 void tab3d_open_model(int model);          /* the 3D tab on the model, with its entry's motions */

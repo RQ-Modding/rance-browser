@@ -191,9 +191,9 @@ static const char *open_words(int link)
 	return "";
 }
 
-static void tip_text(const char *text)
+static void tip_text(const char *text, bool cut)
 {
-	if (!igIsItemHovered(ImGuiHoveredFlags_DelayShort) || strlen(text) < 24)
+	if (!igIsItemHovered(ImGuiHoveredFlags_DelayShort) || (!cut && strlen(text) < 24))
 		return;
 	igBeginTooltip();
 	igPushTextWrapPos(S(520));
@@ -203,10 +203,13 @@ static void tip_text(const char *text)
 }
 
 /* A cell: its text, and the file it names (a CG's picture before it), in the links' colour and
- * clickable. */
+ * clickable. Its text's first line only, so every row is as tall as the clipper counts it; the row
+ * on the right shows it whole. */
 static void cell(const struct dt_table *t, int row, int col, float rh)
 {
 	const char *text = data_cell(t, row, col);
+	int len = (int)strcspn(text, "\r\n");
+	bool cut = text[len] != 0;
 	int at = data_link(t, row, col);
 	int link = t->cols[col].link;
 	if (at >= 0 && (link == DL_CG || link == DL_CG_NO)) {
@@ -223,7 +226,7 @@ static void cell(const struct dt_table *t, int row, int col, float rh)
 		char id[48];
 		snprintf(id, sizeof id, "##l%d_%d", row, col);
 		char label[600];
-		snprintf(label, sizeof label, "%.500s%s", text, id);
+		snprintf(label, sizeof label, "%.*s%s%s", len < 500 ? len : 500, text, cut ? " ..." : "", id);
 		if (igSelectable_Bool(label, false, ImGuiSelectableFlags_None, v2(0, 0))) {
 			D.row = row;
 			open_link(t, row, col);
@@ -234,10 +237,12 @@ static void cell(const struct dt_table *t, int row, int col, float rh)
 		return;
 	}
 	if (link && text[0] && !(t->cols[col].link == DL_CG_NO && !strcmp(text, "0")))
-		igTextDisabled("%s", text);   /* names a file the game does not have */
+		igTextDisabled("%.*s%s", len, text, cut ? " ..." : "");   /* names a file the game does not have */
+	else if (cut)
+		igText("%.*s ...", len, text);
 	else
 		igTextUnformatted(text, NULL);
-	tip_text(text);
+	tip_text(text, cut);
 }
 
 /* ---- the table ---- */
@@ -250,7 +255,11 @@ static void table_view(void)
 		return;
 	}
 	make_widths(t);
+	/* Each row exactly rh tall, the height the clipper counts: the table adds its cell padding above
+	 * and below the row's selectable, and a row taller than rh would leave the table's last rows past
+	 * its end, out of reach of its scroll bar. */
 	float rh = has_cg_column(t) ? S(30) : igGetTextLineHeightWithSpacing() + S(2);
+	float sel_h = rh - 2 * igGetStyle()->CellPadding.y;
 	ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY |
 	                        ImGuiTableFlags_ScrollX | ImGuiTableFlags_Resizable | ImGuiTableFlags_Sortable |
 	                        ImGuiTableFlags_SortTristate | ImGuiTableFlags_SizingFixedFit;   /* the file's order first */
@@ -295,7 +304,7 @@ static void table_view(void)
 					snprintf(sid, sizeof sid, "##row%d", r);
 					V2 at = igGetCursorPos();
 					if (igSelectable_Bool(sid, D.row == r, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap,
-					                      v2(0, rh - S(2))))
+					                      v2(0, sel_h)))
 						D.row = r;
 					igSetCursorPos(at);
 					if (k == want) {

@@ -497,6 +497,25 @@ static cJSON *check_names(void)
 	if (missing)
 		fail("%s: %d pictures name a CG the game does not have", "names", missing);
 	cJSON_AddNumberToObject(o, "models", G.nmodels);
+	/* the game's attack effects (effects.tsv): each name a file of the Flash archive's Monster folder */
+	int effects = 0, absent = 0;
+	for (int i = 0; i < G.nfx; i++)
+		for (int k = 0; k < 4; k++) {
+			const char *name = G.fx[i].name[k];
+			if (!name || !name[0])
+				continue;
+			effects++;
+			bool found = false;
+			for (int j = 0; j < G.nflash && !found; j++)
+				found = G.flash[j].folder == FLASH_MONSTER && !strcmp(G.flash[j].base, name);
+			if (!found) {
+				absent++;
+				fail("names: the effect %s of model %d is no file of Data/Flash/Monster", name, G.fx[i].model);
+			}
+		}
+	cJSON_AddNumberToObject(o, "effect_models", G.nfx);
+	cJSON_AddNumberToObject(o, "effects", effects);
+	cJSON_AddNumberToObject(o, "effects_not_in_game", absent);
 	return o;
 }
 

@@ -82,6 +82,10 @@ rq_models_c = custom_target('rq_models_tsv',
     output : 'rq_models_tsv.c',
     depfile : 'rq_models_tsv.c.d',
     command : [py, embed, rq_ids_dir / 'models.tsv', '@OUTPUT@', 'rq_models_tsv', '@DEPFILE@'])
+rq_effects_c = custom_target('rq_effects_tsv',
+    output : 'rq_effects_tsv.c',
+    depfile : 'rq_effects_tsv.c.d',
+    command : [py, embed, rq_ids_dir / 'effects.tsv', '@OUTPUT@', 'rq_effects_tsv', '@DEPFILE@'])
 
 # The Lua lines for RQ MOD, checked against the loader's rq.lua when it is given, so a renamed call
 # fails the build instead of leaving a stale line.
@@ -101,7 +105,7 @@ rance_core_lib = static_library('rance_core',
     ['src/core/core.c', 'src/core/game.c', 'src/core/games.c', 'src/core/sets.c',
      'src/core/pics.c', 'src/core/player.c', 'src/core/mixer.c', 'src/core/swf.c',
      'src/core/swf_check.c', 'src/core/flash_player.c', 'src/core/cJSON.c', 'src/core/rq_pixels.c',
-     games_c, rq_ids_c, rq_pictures_c, rq_models_c],
+     games_c, rq_ids_c, rq_pictures_c, rq_models_c, rq_effects_c],
     c_args : c_warnings + ['-DCIMGUI_NO_EXPORT'],
     include_directories : [core_inc, cimgui_inc],
     dependencies : core_deps)

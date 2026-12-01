@@ -140,6 +140,7 @@ void set_select(int kind, int i);
 void pictures_grid(int kind, bool on);
 void flash_select(int i);
 bool flash_select_name(const char *name);  /* by the file's name, without its folder; false: none */
+bool flash_select_in(int folder, const char *name);   /* the same in one folder (FLASH_MONSTER...) */
 void flash_shot(int frame, bool grid);     /* --shot: paused on frame (from 1), or the pictures */
 bool flash_open_file(const char *path);    /* a .swf or .aff from disk, shown in the Flash tab */
 bool flash_has_file(void);                 /* one was opened */

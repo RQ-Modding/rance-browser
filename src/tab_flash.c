@@ -899,6 +899,17 @@ bool flash_select_name(const char *name)
 	return false;
 }
 
+bool flash_select_in(int folder, const char *name)
+{
+	for (int i = 0; i < G.nflash; i++) {
+		if (G.flash[i].folder == folder && !strcmp(G.flash[i].base, name)) {
+			flash_select(i);
+			return true;
+		}
+	}
+	return false;
+}
+
 void flash_shot(int frame, bool grid)
 {
 	F.shot = true;

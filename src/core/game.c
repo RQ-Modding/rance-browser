@@ -39,6 +39,8 @@ extern const char rq_pictures_tsv[];
 extern const unsigned rq_pictures_tsv_len;
 extern const char rq_models_tsv[];
 extern const unsigned rq_models_tsv_len;
+extern const char rq_effects_tsv[];
+extern const unsigned rq_effects_tsv_len;
 
 const char *const flash_folder_names[FLASH_NFOLDERS] = { "Battle", "Monster", "System", "Other" };
 
@@ -1057,6 +1059,64 @@ static void read_models(void)
 	}
 }
 
+/* effects.tsv: model, motion (1 to 4), the Flash file's name in Data/Flash/Monster, its kind (0 at the
+ * monster, 1 over the screen); written by RQ MOD's id extract job from the game's effect table. The
+ * 3D tab names a model's (game_effects). */
+static void read_effects(void)
+{
+	for (int i = 0; i < G.nfx; i++)
+		for (int k = 0; k < 4; k++)
+			free(G.fx[i].name[k]);
+	free(G.fx);
+	G.fx = NULL;
+	G.nfx = 0;
+	int cap = 0;
+	const char *s = rq_effects_tsv, *end = s + rq_effects_tsv_len;
+	while (s < end) {
+		const char *nl = memchr(s, '\n', end - s);
+		char line[512];
+		size_t len = (nl ? nl : end) - s;
+		if (len >= sizeof line)
+			len = sizeof line - 1;
+		memcpy(line, s, len);
+		line[len] = 0;
+		s = nl ? nl + 1 : end;
+		if (len && line[len - 1] == '\r')
+			line[len - 1] = 0;
+		if (!line[0] || line[0] == '#')
+			continue;
+		int model, motion, kind;
+		char name[400];
+		if (sscanf(line, "%d\t%d\t%399[^\t]\t%d", &model, &motion, name, &kind) < 4 || model <= 100000 ||
+		    motion < 1 || motion > 4)
+			continue;
+		struct fx_row *r = NULL;
+		for (int i = 0; i < G.nfx && !r; i++)
+			if (G.fx[i].model == model)
+				r = &G.fx[i];
+		if (!r) {
+			if (G.nfx == cap) {
+				cap = cap ? cap * 2 : 128;
+				G.fx = xrealloc(G.fx, cap * sizeof *G.fx);
+			}
+			r = &G.fx[G.nfx++];
+			memset(r, 0, sizeof *r);
+			r->model = model;
+		}
+		free(r->name[motion - 1]);
+		r->name[motion - 1] = xstrdup(name);
+		r->kind[motion - 1] = kind;
+	}
+}
+
+const struct fx_row *game_effects(int model)
+{
+	for (int i = 0; i < G.nfx; i++)
+		if (G.fx[i].model == model)
+			return &G.fx[i];
+	return NULL;
+}
+
 static void link_music_names(void)
 {
 	for (int k = 0; k < G.nkinds; k++) {
@@ -1108,6 +1168,7 @@ bool game_open(const char *dir)
 		read_ids();
 		read_pictures();
 		read_models();
+		read_effects();
 		link_music_names();
 	}
 	find_font();

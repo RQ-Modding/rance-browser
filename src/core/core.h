@@ -187,6 +187,16 @@ struct handles {
 	void *dlf;                   /* the .dlf's FILE* */
 };
 
+/* A row of Rance Quest's effect table (T_BattleEffectDataManager): for each of an attack's motions 1
+ * to 4 (1 the attack, 2 the big attack; 3 and 4 the game's own, for a skill of three monsters) the
+ * name of a Flash file in Data/Flash/Monster (UTF-8, "" for none) and its kind, 0 played at the
+ * monster's place, 1 over the screen from its top left. */
+struct fx_row {
+	int model;           /* 100000 plus its entry in the game's model table */
+	char *name[4];
+	int kind[4];
+};
+
 struct game {
 	char dir[1024];
 	char code[256];      /* the .ain's name without .ain */
@@ -211,6 +221,7 @@ struct game {
 	int npicture_lines;  /* pictures.tsv lines read */
 	int npicture_missing; /* lines whose CG the game does not have */
 	int nmodels;         /* names with a 3D model (models.tsv) */
+	struct fx_row *fx; int nfx;   /* the game's attack effects of its monsters' models (effects.tsv) */
 	char font[1024];   /* the game's font, or "" */
 	char errors[2048]; /* what failed to open, for the status line */
 };
@@ -227,6 +238,7 @@ struct cg *game_load_cg(struct handles *h, int i);
 uint8_t *game_read_flash(struct handles *h, int i, size_t *size);
 uint8_t *game_read_audio(struct archive *ar, int no, size_t *size);
 int game_find_cg(int no);
+const struct fx_row *game_effects(int model);   /* Rance Quest's effects of a model, or NULL: none */
 int game_mask_of(int no);   /* the CG whose mask gives CG no its see-through, or 0 */
 void game_error(const char *fmt, ...);
 char *join(const char *dir, const char *name);

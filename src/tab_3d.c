@@ -2536,6 +2536,46 @@ static void set_base(int model)
 		apply_fight();
 }
 
+/* A model's attack effects as Rance Quest's effect table gives them (effects.tsv), each a button that
+ * opens the file in the Flash tab. base: a mod's model file, which plays its base's. */
+static void attack_effects(int model, bool base)
+{
+	static const char *const motions[4] = { "Attack", "Big attack", "A skill's", "A skill's" };
+	const struct fx_row *r = game_effects(model);
+	int shown = 0;
+	for (int k = 0; r && k < 4; k++) {
+		if (!r->name[k] || !r->name[k][0])
+			continue;
+		if (!shown++)
+			igSeparatorText(base ? "Its base's attack effects" : "Its attack effects");
+		char label[600];
+		snprintf(label, sizeof label, "%s: %s##fx%d", motions[k], r->name[k], k);
+		if (igSmallButton(label)) {
+			if (flash_select_in(FLASH_MONSTER, r->name[k]))
+				UI.want_tab = TAB_FLASH;
+			else
+				ui_status("No file Data\\Flash\\Monster\\%s.swf in the game's Flash archive", r->name[k]);
+		}
+		if (igIsItemHovered(0))
+			igSetTooltip("Data/Flash/Monster/%s.swf, played %s as the monster starts its %s;\n"
+			             "opens it in the Flash tab", r->name[k], r->kind[k] ? "over the screen from its top left" :
+			             "at the monster's place", k == 0 ? "attack" : k == 1 ? "big attack" : "skill");
+		igSameLine(0, S(8));
+		dim("%s", r->kind[k] ? "over the screen" : "at the monster");
+	}
+	if (r && (r->name[2] && r->name[2][0]))
+		dim("The skill's effect plays for one skill of the game's own, which its code gives this model.");
+	if (base) {
+		if (!shown)
+			dim("Its base, model %d, plays no attack effect (the game's effect table has no row for it).", model);
+		dim("A mod's model plays its base's unless rq.monster.model's effects names its own: a file in "
+		    "Data/Flash/Monster, the game's or one added with rq.image.add_flash.");
+	} else if (!shown) {
+		igSeparatorText("Its attack effects");
+		dim("None: the game's effect table has no row for model %d, so its attacks play no Flash effect.", model);
+	}
+}
+
 /* "100122 · Cockroach · gokiburi": a monster's model by its number. */
 static void base_label(int model, char *out, size_t n)
 {
@@ -3150,6 +3190,8 @@ static void right_file(void)
 	igSeparatorText("As a monster");
 	moment_rows(f);
 	base_row();
+	if (G.rq)
+		attack_effects(T.base, true);
 	if (G.rq) {
 		igSeparatorText("From a mod");
 		dim("The file in the mod's models folder, as the model of a mod's monster:");
@@ -3286,6 +3328,8 @@ static void right(void)
 			fact("MonsterInfo", "entry %d, model %d", e->no, 100000 + e->no);
 		fact("In a fight", "scale %.2f, moved by (%.2f, %.2f, %.2f)%s", e->scale, e->x, e->y, e->z,
 		     e->make_shadow ? "" : ", casting no shadow");
+		if (G.rq && m->kind == RB3D_CHARA)
+			attack_effects(100000 + e->no, false);
 	}
 	if (T.ok && T.loaded == T.sel) {
 		igSeparatorText("The model");

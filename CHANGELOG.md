@@ -214,6 +214,15 @@ so, and the export's files kept whole through Blender.
   given back as a background are drawn as the game's own, pixel for pixel (the castle's with its row's
   colour given as `--color`). Costs: nothing for a monster or a room; on a background, the five
   monsters drawn (none with **Monsters** off), a ring a place and one quad over the view for a colour.
+- **A monster's attack effects** (Rance Quest): the 3D tab names the Flash files a game monster's
+  model plays as it attacks, as the game's effect table gives them (**Its attack effects**: the
+  attack's, the big attack's, a skill's for the three models the game's code gives one), each at the
+  monster or over the screen, and a mod's model file its base's (**Its base's attack effects**, with
+  RQ MOD 2.76.0's `rq.monster.model`'s `effects` for its own); each is a button that opens the file in
+  the Flash tab. The table comes from RQ MOD's `data/ids/effects.tsv` (`games/rq-ids` when built
+  alone), and `--check` finds each of its 105 names in the game's Flash files (`effect_models`,
+  `effects` and `effects_not_in_game` in the JSON's `names`). Costs: a table of 3 KB read when a game
+  opens.
 
 ## 1.4.1 (not released)
 

@@ -54,8 +54,11 @@ static struct archive *archive_of(struct atab *t)
 static void title_of(struct atab *t, int i, char *buf, size_t n)
 {
 	struct audio_entry *a = &entries(t)[i];
-	if (a->name)
-		snprintf(buf, n, "%s %d: %s", kind_words[t->kind], a->shown_no, a->name);
+	/* the game's tables' name for it first (the profile's name lines), then its own */
+	if (a->label && a->name)
+		snprintf(buf, n, "%s %d: %s (%s)", kind_words[t->kind], a->shown_no, a->label, a->name);
+	else if (a->label || a->name)
+		snprintf(buf, n, "%s %d: %s", kind_words[t->kind], a->shown_no, a->label ? a->label : a->name);
 	else
 		snprintf(buf, n, "%s %d", kind_words[t->kind], a->shown_no);
 }
@@ -96,7 +99,8 @@ static void refilter(struct atab *t)
 		struct audio_entry *a = &entries(t)[i];
 		if (t->folder >= 0 && (!a->folder || strcmp(a->folder, t->folders[t->folder])))
 			continue;
-		if (!t->search[0] || ui_number_match(a->shown_no, t->search) || ui_match(a->name, t->search) || ui_match(a->file, t->search))
+		if (!t->search[0] || ui_number_match(a->shown_no, t->search) || ui_match(a->name, t->search) ||
+		    ui_match(a->label, t->search) || ui_match(a->file, t->search))
 			t->idx[t->n++] = i;
 	}
 	t->dirty = false;
@@ -213,8 +217,8 @@ static void left_panel(struct atab *t)
 			ImDrawList *rdl = igGetWindowDrawList();
 			ImU32 col = igGetColorU32_Col(ImGuiCol_Text, 1);
 			ImDrawList_AddText_Vec2(rdl, v2(row.x + S(40) - nw.x, row.y), col, num, NULL);
-			if (a->name)
-				ImDrawList_AddText_Vec2(rdl, v2(row.x + S(54), row.y), col, a->name, NULL);
+			if (a->label || a->name)
+				ImDrawList_AddText_Vec2(rdl, v2(row.x + S(54), row.y), col, a->label ? a->label : a->name, NULL);
 			if (clicked) {
 				t->sel = i;
 				if (igIsMouseDoubleClicked_Nil(0)) {
@@ -356,6 +360,11 @@ static void right(struct atab *t)
 	igTextDisabled("Number");
 	igSameLine(S(130), -1);
 	igText("%d", a->shown_no);
+	if (a->label) {
+		igTextDisabled("In the tables");
+		igSameLine(S(130), -1);
+		igTextWrapped("%s", a->label);
+	}
 	if (a->name) {
 		igTextDisabled("Name");
 		igSameLine(S(130), -1);

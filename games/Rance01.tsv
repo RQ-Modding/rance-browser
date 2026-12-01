@@ -19,3 +19,37 @@ folder	マルチテキストボックス	Scrolling text box parts
 folder	Ｃａｎｃｅｌ	Cancel button
 folder	ＯＫ	OK button
 folder	仮	Speed lines (placeholder)
+
+# The game's tables (Rance01.ex), for the Data tab (games/README.md): titles, the columns that name
+# a track or a CG the browser would not find by itself, and the names they give the game's files.
+table	MusicInfo	Music
+column	MusicInfo	number	-:music
+name	MusicInfo	number	name	music
+table	モンスターデータ	Monsters
+column	モンスターデータ	music	-:music
+name	モンスターデータ	imageName	name	cg	monster
+table	チップデータ	Chips
+name	チップデータ	imageName	name	cg	chip
+table	カードデータ	Cards
+table	場所データ	Places
+column	場所データ	imageName	-:cgname=背景／
+name	場所データ	imageName	name	cg	place
+table	ダンジョンデータ	Dungeons
+column	ダンジョンデータ	music	-:music
+name	ダンジョンデータ	bgImageName	name	cg	dungeon
+name	ダンジョンデータ	battleBgImageName	name	cg	fight background
+name	ダンジョンデータ	nameImageName	name	cg	dungeon's name
+table	マップデータ	Maps
+name	マップデータ	imageName_morning	name	cg	map
+name	マップデータ	imageName_night	name	cg	map at night
+table	namedata	Names
+column	namedata	japanese	-:cgname=システム／名札／
+name	namedata	japanese	english	cg	name tag
+table	属性データ	Attributes
+name	属性データ	imageName	name	cg	attribute
+table	状態異常データ	Status effects
+table	スキルデータ	Skills
+table	CgList	The CG mode's pictures
+table	ReplayList	The recollection mode
+table	立ち絵オフセット	Standing pictures' places
+table	モンスターオフセット	Monsters' places

@@ -1,0 +1,547 @@
+/* The Data tab: the game's tables (data.c) as rows and columns: its .ex files' blocks, its .acx files
+ * and Rance Quest's MonsterInfo.txt, titled and their columns named by the game's profile. A search
+ * over the tables' names, one over a table's cells, a column sorted by a click on its title, the rows
+ * clipped so a table of 17,913 rows draws as fast as one of 9. A cell that names one of the game's
+ * files (a CG, by its name or its number; a track; a voice; a 3D model's folder) shows it and opens it
+ * in its tab. A table, or the rows a search keeps, saved as TSV for a spreadsheet or a wiki. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "system4.h"
+#include "system4/file.h"
+#include "browser.h"
+
+static struct {
+	int *order, norder;   /* the tables in the list's order: each file's titled ones first */
+	int sel;              /* the table shown, or -1 */
+	char find[96];        /* over the tables' names */
+	char search[96];      /* over the shown table's cells */
+	int *rows, n;         /* the rows the search keeps, in the sort's order */
+	int rows_for;         /* the table they were made for */
+	bool dirty, top, scroll;
+	int sort_col;         /* the column sorted by, or -1: the file's order */
+	bool sort_desc;
+	int row;              /* the row picked, a row of the table, or -1 */
+	float *widths;        /* the columns' first widths */
+	int widths_for;       /* the table they were measured for */
+} D = { .sel = -1, .rows_for = -1, .dirty = true, .sort_col = -1, .row = -1, .widths_for = -1 };
+
+static void make_order(void)
+{
+	if (D.order)
+		return;
+	D.order = xmalloc((DATA.n ? DATA.n : 1) * sizeof *D.order);
+	D.norder = 0;
+	bool *done = xcalloc(DATA.n ? DATA.n : 1, 1);
+	for (int i = 0; i < DATA.n; i++) {
+		if (done[i])
+			continue;
+		const char *file = DATA.t[i].file;
+		for (int pass = 0; pass < 2; pass++)
+			for (int k = i; k < DATA.n; k++)
+				if (!done[k] && !strcmp(DATA.t[k].file, file) && (pass == 0) == (DATA.t[k].title != NULL)) {
+					D.order[D.norder++] = k;
+					done[k] = true;
+				}
+	}
+	free(done);
+}
+
+/* ---- the rows: the search's, in the sort's order ---- */
+
+static const struct dt_table *sort_t;
+static int sort_c;
+static bool sort_desc;
+
+static int cmp_rows(const void *a, const void *b)
+{
+	int ra = *(const int *)a, rb = *(const int *)b;
+	const char *x = data_cell(sort_t, ra, sort_c), *y = data_cell(sort_t, rb, sort_c);
+	int r;
+	if (sort_t->cols[sort_c].number) {
+		/* an empty cell before every number */
+		double dx = x[0] ? strtod(x, NULL) : -1e300, dy = y[0] ? strtod(y, NULL) : -1e300;
+		r = dx < dy ? -1 : dx > dy;
+	} else {
+		r = strcmp(x, y);
+	}
+	if (sort_desc)
+		r = -r;
+	return r ? r : (ra > rb) - (ra < rb);
+}
+
+static void refilter(void)
+{
+	if (D.sel < 0 || D.sel >= DATA.n)
+		return;
+	if (D.sel != D.rows_for) {
+		D.dirty = true;
+		D.top = true;
+		D.sort_col = -1;
+		D.row = -1;
+	}
+	if (!D.dirty)
+		return;
+	const struct dt_table *t = &DATA.t[D.sel];
+	free(D.rows);
+	D.rows = xmalloc((t->nrows ? t->nrows : 1) * sizeof *D.rows);
+	D.n = 0;
+	for (int r = 0; r < t->nrows; r++) {
+		bool keep = !D.search[0];
+		for (int c = 0; c < t->ncols && !keep; c++)
+			keep = ui_match(data_cell(t, r, c), D.search);
+		if (keep)
+			D.rows[D.n++] = r;
+	}
+	if (D.sort_col >= 0 && D.sort_col < t->ncols) {
+		sort_t = t;
+		sort_c = D.sort_col;
+		sort_desc = D.sort_desc;
+		qsort(D.rows, D.n, sizeof *D.rows, cmp_rows);
+	}
+	D.rows_for = D.sel;
+	D.dirty = false;
+}
+
+/* Each column as wide as its title or its first rows' text, up to a limit; measured in a frame, as
+ * the font is. */
+static void make_widths(const struct dt_table *t)
+{
+	if (D.widths_for == D.sel)
+		return;
+	D.widths_for = D.sel;
+	free(D.widths);
+	D.widths = xmalloc((t->ncols ? t->ncols : 1) * sizeof *D.widths);
+	for (int c = 0; c < t->ncols; c++) {
+		float w = igCalcTextSize(t->cols[c].name, NULL, false, -1).x + S(24);
+		for (int r = 0; r < t->nrows && r < 40; r++) {
+			float cw = igCalcTextSize(data_cell(t, r, c), NULL, false, -1).x + S(12);
+			if (t->cols[c].link == DL_CG || t->cols[c].link == DL_CG_NO)
+				cw += S(30);
+			w = cw > w ? cw : w;
+		}
+		D.widths[c] = w < S(40) ? S(40) : w > S(320) ? S(320) : w;
+	}
+}
+
+static int pos_of(int row)
+{
+	for (int k = 0; k < D.n; k++)
+		if (D.rows[k] == row)
+			return k;
+	return -1;
+}
+
+/* ---- the files a cell names ---- */
+
+static bool has_cg_column(const struct dt_table *t)
+{
+	for (int c = 0; c < t->ncols; c++)
+		if (t->links && (t->cols[c].link == DL_CG || t->cols[c].link == DL_CG_NO))
+			return true;
+	return false;
+}
+
+/* Opens the file a cell names in its tab. */
+static void open_link(const struct dt_table *t, int row, int col)
+{
+	int at = data_link(t, row, col);
+	if (at < 0)
+		return;
+	switch (t->cols[col].link) {
+	case DL_CG:
+	case DL_CG_NO:
+		tab_cgs_select(G.cgs[at].no);
+		break;
+	case DL_MUSIC:
+		music_select(G.music[at].shown_no);
+		UI.want_tab = TAB_MUSIC;
+		break;
+	case DL_VOICE:
+		voices_select(G.voices[at].shown_no);
+		UI.want_tab = TAB_VOICES;
+		break;
+	case DL_3D: {
+		/* the kind that has it, from the column's list ("Chara,Etc") */
+		char kinds[64], name[512];
+		snprintf(kinds, sizeof kinds, "%s", t->cols[col].arg ? t->cols[col].arg : "");
+		char *kind = strtok(kinds, ",");
+		for (int k = 0; kind && k < at; k++)
+			kind = strtok(NULL, ",");
+		snprintf(name, sizeof name, "%s/%s", kind ? kind : "", data_cell(t, row, col));
+		if (tab3d_select_name(name))
+			UI.want_tab = TAB_3D;
+		else
+			ui_status("The 3D tab has no model %s", name);
+		break;
+	}
+	}
+}
+
+static const char *open_words(int link)
+{
+	switch (link) {
+	case DL_CG:
+	case DL_CG_NO: return "Open in the CGs tab";
+	case DL_MUSIC: return "Open in the Music tab";
+	case DL_VOICE: return "Open in the Voices tab";
+	case DL_3D: return "Open in the 3D tab";
+	}
+	return "";
+}
+
+static void tip_text(const char *text)
+{
+	if (!igIsItemHovered(ImGuiHoveredFlags_DelayShort) || strlen(text) < 24)
+		return;
+	igBeginTooltip();
+	igPushTextWrapPos(S(520));
+	igTextUnformatted(text, NULL);
+	igPopTextWrapPos();
+	igEndTooltip();
+}
+
+/* A cell: its text, and the file it names (a CG's picture before it), in the links' colour and
+ * clickable. */
+static void cell(const struct dt_table *t, int row, int col, float rh)
+{
+	const char *text = data_cell(t, row, col);
+	int at = data_link(t, row, col);
+	int link = t->cols[col].link;
+	if (at >= 0 && (link == DL_CG || link == DL_CG_NO)) {
+		struct thumb *th = pics_thumb(PK_CG, at);
+		V2 pos = igGetCursorScreenPos();
+		float box = rh - S(4);
+		if (th && th->tex)
+			draw_fit_image(th->tex, th->w, th->h, pos, box);
+		igDummy(v2(box, box));
+		igSameLine(0, S(4));
+	}
+	if (at >= 0) {
+		igPushStyleColor_Vec4(ImGuiCol_Text, v4(0.45f, 0.75f, 1.0f, 1));
+		char id[48];
+		snprintf(id, sizeof id, "##l%d_%d", row, col);
+		char label[600];
+		snprintf(label, sizeof label, "%.500s%s", text, id);
+		if (igSelectable_Bool(label, false, ImGuiSelectableFlags_None, v2(0, 0))) {
+			D.row = row;
+			open_link(t, row, col);
+		}
+		igPopStyleColor(1);
+		if (igIsItemHovered(ImGuiHoveredFlags_DelayShort))
+			igSetTooltip("%s", open_words(link));
+		return;
+	}
+	if (link && text[0] && !(t->cols[col].link == DL_CG_NO && !strcmp(text, "0")))
+		igTextDisabled("%s", text);   /* names a file the game does not have */
+	else
+		igTextUnformatted(text, NULL);
+	tip_text(text);
+}
+
+/* ---- the table ---- */
+
+static void table_view(void)
+{
+	const struct dt_table *t = &DATA.t[D.sel];
+	if (!t->ncols) {
+		igTextDisabled("This table has no columns.");
+		return;
+	}
+	make_widths(t);
+	float rh = has_cg_column(t) ? S(30) : igGetTextLineHeightWithSpacing() + S(2);
+	ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY |
+	                        ImGuiTableFlags_ScrollX | ImGuiTableFlags_Resizable | ImGuiTableFlags_Sortable |
+	                        ImGuiTableFlags_SortTristate | ImGuiTableFlags_SizingFixedFit;   /* the file's order first */
+	char id[32];
+	snprintf(id, sizeof id, "table%d", D.sel);
+	if (!igBeginTable(id, t->ncols > 512 ? 512 : t->ncols, flags, v2(0, 0), 0))
+		return;
+	if (D.top) {
+		igSetScrollY_Float(0);
+		D.top = false;
+	}
+	igTableSetupScrollFreeze(1, 1);
+	for (int c = 0; c < t->ncols && c < 512; c++)
+		igTableSetupColumn(t->cols[c].name, ImGuiTableColumnFlags_WidthFixed, D.widths[c], c);
+	igTableHeadersRow();
+	ImGuiTableSortSpecs *specs = igTableGetSortSpecs();
+	if (specs && specs->SpecsDirty) {
+		if (specs->SpecsCount > 0) {
+			D.sort_col = specs->Specs[0].ColumnIndex;
+			D.sort_desc = specs->Specs[0].SortDirection == ImGuiSortDirection_Descending;
+		} else {
+			D.sort_col = -1;
+		}
+		specs->SpecsDirty = false;
+		D.dirty = true;
+		refilter();
+	}
+	ImGuiListClipper *clip = ImGuiListClipper_ImGuiListClipper();
+	ImGuiListClipper_Begin(clip, D.n, rh);
+	int want = D.scroll ? pos_of(D.row) : -1;
+	if (want >= 0)
+		ImGuiListClipper_IncludeItemByIndex(clip, want);
+	while (ImGuiListClipper_Step(clip)) {
+		for (int k = clip->DisplayStart; k < clip->DisplayEnd; k++) {
+			int r = D.rows[k];
+			igTableNextRow(0, rh);
+			for (int c = 0; c < t->ncols && c < 512; c++) {
+				igTableNextColumn();
+				if (c == 0) {
+					/* the row picked by a click anywhere on it; the links over it still click */
+					char sid[32];
+					snprintf(sid, sizeof sid, "##row%d", r);
+					V2 at = igGetCursorPos();
+					if (igSelectable_Bool(sid, D.row == r, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap,
+					                      v2(0, rh - S(2))))
+						D.row = r;
+					igSetCursorPos(at);
+					if (k == want) {
+						igSetScrollHereY(0.5f);
+						D.scroll = false;
+					}
+				}
+				cell(t, r, c, rh);
+			}
+		}
+	}
+	ImGuiListClipper_End(clip);
+	ImGuiListClipper_destroy(clip);
+	igEndTable();
+}
+
+/* ---- saving ---- */
+
+static void safe_name(char *s)
+{
+	for (; *s; s++)
+		if (strchr("\\/:*?\"<>|", *s) || (unsigned char)*s < 0x20)
+			*s = '_';
+}
+
+static void save_table(void)
+{
+	const struct dt_table *t = &DATA.t[D.sel];
+	char name[300], path[2048];
+	snprintf(name, sizeof name, "%s", t->name);
+	safe_name(name);
+	if (!win_pick_save("Save the table as TSV", name, "tsv", path, sizeof path))
+		return;
+	bool all = D.n == t->nrows && D.sort_col < 0;
+	if (data_save_tsv(t, all ? NULL : D.rows, D.n, path)) {
+		win_last_dir(path);
+		ui_status("Saved %d rows to %s", D.n, path);
+	} else {
+		ui_status("Could not write %s", path);
+	}
+}
+
+/* Each table as DIR\<its file>\<its name>.tsv. */
+static void save_all(void)
+{
+	char dir[1024];
+	if (!win_pick_folder("Save every table as TSV into a folder", dir, sizeof dir))
+		return;
+	int saved = 0, failed = 0;
+	for (int i = 0; i < DATA.n; i++) {
+		const struct dt_table *t = &DATA.t[i];
+		const char *colon = strstr(t->file, ": ");   /* "sound archive: timemap_sound2.ex" */
+		const char *file = colon ? colon + 2 : t->file;
+		char sub[300], name[300];
+		snprintf(sub, sizeof sub, "%s", base_name(file));
+		safe_name(sub);
+		snprintf(name, sizeof name, "%s.tsv", t->name);
+		safe_name(name);
+		char *folder = join(dir, sub);
+		mkdir_p(folder);
+		char *path = join(folder, name);
+		if (data_save_tsv(t, NULL, 0, path))
+			saved++;
+		else
+			failed++;
+		free(path);
+		free(folder);
+	}
+	if (failed)
+		ui_status("Saved %d tables to %s; %d could not be written", saved, dir, failed);
+	else
+		ui_status("Saved %d tables to %s", saved, dir);
+}
+
+/* ---- the panes ---- */
+
+static void table_list(void)
+{
+	igSetNextItemWidth(-1);
+	ui_search_box("##find", "Find a table", D.find, sizeof D.find);
+	igBeginChild_Str("tables", v2(0, 0), ImGuiChildFlags_None, 0);
+	const char *file = NULL;
+	for (int k = 0; k < D.norder; k++) {
+		int i = D.order[k];
+		const struct dt_table *t = &DATA.t[i];
+		if (D.find[0] && !ui_match(t->name, D.find) && !ui_match(t->title, D.find) && !ui_match(t->file, D.find))
+			continue;
+		if (!file || strcmp(file, t->file)) {
+			file = t->file;
+			igSeparatorText(file);
+		}
+		char label[400];
+		snprintf(label, sizeof label, "%s##t%d", t->title ? t->title : t->name, i);
+		if (igSelectable_Bool(label, D.sel == i, 0, v2(0, 0)) && D.sel != i)
+			D.sel = i;
+		if (igIsItemHovered(ImGuiHoveredFlags_DelayShort))
+			igSetTooltip("%s\n%d rows, %d columns", t->name, t->nrows, t->ncols);
+		igSameLine(0, S(6));
+		igTextDisabled("%d", t->nrows);
+	}
+	igEndChild();
+}
+
+static void header(void)
+{
+	const struct dt_table *t = &DATA.t[D.sel];
+	igSeparatorText(t->title ? t->title : t->name);
+	igTextDisabled("%s%s%s   ·   %d rows, %d columns", t->file, t->title ? "   ·   " : "", t->title ? t->name : "",
+	               t->nrows, t->ncols);
+	if (t->nlink_cells) {
+		igSameLine(0, S(6));
+		igTextDisabled("·   %d of %d cells name a file the browser has", t->nlinks, t->nlink_cells);
+	}
+	if (t->mixed) {
+		igSameLine(0, S(6));
+		igTextDisabled("·   %d cells of another type than their column's", t->mixed);
+	}
+	char before[96];
+	memcpy(before, D.search, sizeof before);
+	igSetNextItemWidth(S(320));
+	igInputTextWithHint("##search", "Search the cells", D.search, sizeof D.search, 0, NULL, NULL);
+	if (strcmp(before, D.search))
+		D.dirty = true;
+	igSameLine(0, S(8));
+	if (D.search[0])
+		igTextDisabled("%d of %d rows", D.n, t->nrows);
+	else
+		igTextDisabled(" ");
+	igSameLine(0, S(16));
+	char label[64];
+	if (D.n == t->nrows)
+		snprintf(label, sizeof label, "Save the table (.tsv)...");
+	else
+		snprintf(label, sizeof label, "Save the %d rows shown (.tsv)...", D.n);
+	if (igButton(label, v2(0, 0)))
+		save_table();
+	igSameLine(0, S(8));
+	if (igButton("Save all the tables...", v2(0, 0)))
+		save_all();
+}
+
+static void row_details(void)
+{
+	if (D.sel < 0 || D.sel >= DATA.n) {
+		igTextDisabled("Pick a table.");
+		return;
+	}
+	const struct dt_table *t = &DATA.t[D.sel];
+	if (D.row < 0 || D.row >= t->nrows) {
+		igTextDisabled("Pick a row.");
+		return;
+	}
+	char title[64];
+	snprintf(title, sizeof title, "Row %d", D.row + 1);
+	igSeparatorText(title);
+	for (int c = 0; c < t->ncols; c++) {
+		const char *text = data_cell(t, D.row, c);
+		igTextDisabled("%s", t->cols[c].name);
+		if (t->cols[c].own && strcmp(t->cols[c].own, t->cols[c].name)) {
+			igSameLine(0, S(6));
+			igTextDisabled("(%s)", t->cols[c].own);
+		}
+		igIndent(S(12));
+		igPushTextWrapPos(0);
+		igTextUnformatted(text[0] ? text : " ", NULL);
+		igPopTextWrapPos();
+		int at = data_link(t, D.row, c);
+		if (at >= 0) {
+			int link = t->cols[c].link;
+			if (link == DL_CG || link == DL_CG_NO) {
+				struct thumb *th = pics_thumb(PK_CG, at);
+				V2 pos = igGetCursorScreenPos();
+				igDummy(v2(S(120), S(120)));
+				if (th && th->tex)
+					draw_fit_image(th->tex, th->w, th->h, pos, S(120));
+				igTextDisabled("CG %d%s%s", G.cgs[at].no, G.cgs[at].use ? ", " : "", G.cgs[at].use ? G.cgs[at].use : "");
+			} else if (link == DL_MUSIC) {
+				igTextDisabled("Track %d%s%s", G.music[at].shown_no, G.music[at].name ? ": " : "", G.music[at].name ? G.music[at].name : "");
+			} else if (link == DL_VOICE) {
+				igTextDisabled("Voice %d", G.voices[at].shown_no);
+			}
+			char bid[96];
+			snprintf(bid, sizeof bid, "%s##o%d", open_words(link), c);
+			if (igSmallButton(bid))
+				open_link(t, D.row, c);
+		}
+		igUnindent(S(12));
+	}
+}
+
+void tab_data(void)
+{
+	data_read();
+	if (!DATA.n) {
+		igTextDisabled("%s has no table files (an .ex or .acx).", G.title);
+		if (DATA.errors[0])
+			igTextColored(v4(1, 0.45f, 0.4f, 1), "%s", DATA.errors);
+		return;
+	}
+	make_order();
+	if (D.sel < 0)
+		D.sel = D.order[0];
+	refilter();
+	if (D.n) {
+		int pos = pos_of(D.row);
+		if (ui_nav_keys(&pos, D.n)) {
+			D.row = D.rows[pos < 0 ? 0 : pos];
+			D.scroll = true;
+		}
+	}
+	V2 av = igGetContentRegionAvail();
+	igBeginChild_Str("left", v2(S(280), 0), ImGuiChildFlags_Borders, 0);
+	table_list();
+	igEndChild();
+	igSameLine(0, -1);
+	igBeginChild_Str("middle", v2(av.x - S(280) - S(360) - S(16), 0), ImGuiChildFlags_Borders, 0);
+	refilter();   /* the list may have picked another table */
+	header();
+	refilter();   /* the search may have changed */
+	table_view();
+	igEndChild();
+	igSameLine(0, -1);
+	igBeginChild_Str("right", v2(0, 0), ImGuiChildFlags_Borders, 0);
+	row_details();
+	if (DATA.errors[0]) {
+		igSeparatorText("Problems");
+		igPushTextWrapPos(0);
+		igTextColored(v4(1, 0.45f, 0.4f, 1), "%s", DATA.errors);
+		igPopTextWrapPos();
+	}
+	igEndChild();
+}
+
+/* --shot data: a table by its place in the list (from 0) or its name or title, with a search over
+ * its cells, its first row picked. */
+bool data_select(int i, const char *name, const char *search)
+{
+	data_read();
+	make_order();
+	int t = name ? data_find(name) : i >= 0 && i < D.norder ? D.order[i] : D.norder ? D.order[0] : -1;
+	if (t < 0)
+		return false;
+	D.sel = t;
+	snprintf(D.search, sizeof D.search, "%s", search ? search : "");
+	D.rows_for = -1;
+	refilter();
+	D.row = D.n ? D.rows[0] : -1;
+	return true;
+}

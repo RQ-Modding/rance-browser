@@ -30,3 +30,15 @@ range	26000	26999	Other characters in battle
 
 range	30000	30999	Battle backgrounds
 range	39000	39999	Full-screen pictures
+
+# The game's tables, for the Data tab (games/README.md). An .acx names no column: these are the
+# fields of the game's structures each is read into (SDataAbilityA, SDataAbilityB, s行動), in
+# English. MineB and EnemyB have six actions a character, in its order in MineA or EnemyA.
+table	MineA	The party's characters
+columns	MineA	Name	Race	Sex	Size	Place	Element	Max level	HP base	AP base	EXP base	Attack base	Defence base	Magic base	Magic defence base	Evasion base	Speed	Flying	Humanoid	Undead
+table	EnemyA	Enemies
+columns	EnemyA	Name	Race	Sex	Size	Place	Element	Max HP	Attack	Defence	Magic attack	Magic defence	Accuracy	Evasion	Speed	Flying	Humanoid	Undead
+table	MineB	The party's actions
+columns	MineB	Name	Flag	Trigger	Type	Range	Multiplier	Element	Accuracy	Hits	Special effect	Time	Unit	Effect CG:cg	Effect frames	Range CG:cg	Range frames	Unit voice	Effect sound	Range sound	Text
+table	EnemyB	Enemies' actions
+columns	EnemyB	Name	Flag	Trigger	Type	Range	Multiplier	Element	Accuracy	Hits	Special effect	Time	Unit	Effect CG:cg	Effect frames	Range CG:cg	Range frames	Unit voice	Effect sound	Range sound	Text

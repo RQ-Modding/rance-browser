@@ -62,6 +62,17 @@ struct profile {
 	int nmasks;
 	struct { int object; char *name; } looks[32];   /* RQ MOD's looks for a map's props: MapObject.acx's number, the look */
 	int nlooks;
+	struct prof_line *data;   /* the lines about the game's tables: table, columns, name */
+	int ndata;
+};
+
+#define PROF_MAX_FIELDS 64
+
+/* A profile's line as its fields after the key. */
+struct prof_line {
+	char *key;
+	char *v[PROF_MAX_FIELDS];
+	int n;
 };
 
 const struct profile *profile_find(const char *code);
@@ -103,6 +114,7 @@ struct audio_entry {
 	char *file;        /* 00012.ogg, or 効果音／お腹.ogg */
 	const char *name;  /* rq.ids.music's name, the file's name in words without its folder, or NULL */
 	const char *folder;   /* the archive's first folder (効果音), a voice's thousand, or NULL */
+	char *label;       /* what the game's tables call it (the profile's name lines), or NULL */
 	bool has_loop;     /* a line in the .bgi, or a row of the sound archive's SoundInfo table */
 	int loop_count, loop_start, loop_end, volume;
 };
@@ -243,6 +255,58 @@ int game_mask_of(int no);   /* the CG whose mask gives CG no its see-through, or
 void game_error(const char *fmt, ...);
 char *join(const char *dir, const char *name);
 const char *base_name(const char *path);   /* after the last \ or / */
+
+/* ---- the game's tables (data.c) ---- */
+
+/* What a column's cells name: a CG by its name or its number, a track, a voice, a 3D model's folder. */
+enum { DL_NONE, DL_CG, DL_CG_NO, DL_MUSIC, DL_VOICE, DL_3D };
+
+struct dt_col {
+	char *name;        /* the profile's title, else the file's own name, else its number from 1 */
+	char *own;         /* the file's own name (an .ex field's, a text table's key), or NULL */
+	int link;          /* DL_* */
+	char *arg;         /* DL_CG: a prefix the game adds ("trim_"), or "+COLUMN"; DL_3D: the models'
+	                      kinds, "Map" or "Chara,Etc" */
+	bool number;       /* every cell with text is a number: sorted as numbers */
+};
+
+struct dt_table {
+	char *file;        /* "Rance03.ex", "Data\MapInfo.acx", "ReignData.red: Data\MonsterInfo.txt" */
+	char *name;        /* the .ex block's, the .acx's stem, the text table's first key */
+	const char *title; /* the profile's English title, or NULL */
+	const char *kind;  /* "table", "list", "tree", "values", "acx", "text" */
+	int ncols, nrows;
+	struct dt_col *cols;
+	char **cells;      /* nrows * ncols, UTF-8, never NULL */
+	int *links;        /* nrows * ncols: a CG's index, a track's or voice's place, a 3D folder's kind
+	                      by its place in the column's list of kinds, -1 for none; NULL when no column
+	                      links */
+	int nlinks, nlink_cells;   /* linking cells that found their file, and all linking cells with text */
+	int mixed;         /* an .ex table's cells of another type than their column's */
+};
+
+struct dt_data {
+	bool read;
+	struct dt_table *t;
+	int n;
+	int files;         /* table files read */
+	size_t bytes;      /* their size */
+	int named;         /* the game's files named from them (the profile's name lines) */
+	double ms;         /* how long the reading took */
+	char errors[1024];
+};
+
+extern struct dt_data DATA;
+void data_read(void);            /* once; again does nothing */
+bool data_profile_names(void);   /* the profile names files from the tables: read them at the opening */
+/* Set by a program that draws 3D models: whether a model's folder of that kind ("Chara", "Map", "BG",
+ * "Etc") is in the game, for a column the profile marks "3d=KIND". NULL: every folder counts. */
+extern bool (*data_has_model)(const char *kind, const char *folder);
+int data_find(const char *name); /* a table by its name or title, or -1 */
+const char *data_cell(const struct dt_table *t, int row, int col);
+int data_link(const struct dt_table *t, int row, int col);
+/* The table as TSV in UTF-8, its columns' names first; only `rows` (n of them) when not NULL. */
+bool data_save_tsv(const struct dt_table *t, const int *rows, int nrows, const char *path);
 
 /* ---- the picture sets (sets.c) ---- */
 

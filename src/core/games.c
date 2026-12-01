@@ -53,8 +53,8 @@ static void parse(struct profile *p, const struct game_src *src)
 		s = nl ? nl + 1 : end;
 		if (len && line[len - 1] == '\r')
 			line[len - 1] = 0;
-		char *f[4];
-		int n = line[0] && line[0] != '#' ? fields(line, f, 4) : 0;
+		char *f[PROF_MAX_FIELDS + 1];
+		int n = line[0] && line[0] != '#' ? fields(line, f, PROF_MAX_FIELDS + 1) : 0;
 		if (n >= 2 && !strcmp(f[0], "title"))
 			p->title = xstrdup(f[1]);
 		else if (n >= 2 && !strcmp(f[0], "tested"))
@@ -81,6 +81,14 @@ static void parse(struct profile *p, const struct game_src *src)
 			p->looks[p->nlooks].object = atoi(f[1]);
 			p->looks[p->nlooks].name = xstrdup(f[2]);
 			p->nlooks++;
+		} else if (n >= 2 && (!strcmp(f[0], "table") || !strcmp(f[0], "columns") || !strcmp(f[0], "column") ||
+		                       !strcmp(f[0], "name"))) {
+			p->data = xrealloc(p->data, (p->ndata + 1) * sizeof *p->data);
+			struct prof_line *l = &p->data[p->ndata++];
+			memset(l, 0, sizeof *l);
+			l->key = xstrdup(f[0]);
+			for (int k = 1; k < n; k++)
+				l->v[l->n++] = xstrdup(f[k]);
 		}
 		free(line);
 	}

@@ -246,6 +246,41 @@ so, and the export's files kept whole through Blender.
   `rb3d_view_effect`, `rb3d_view_effect_drop`, `rb3d_view_effect_range`, `rb3d_view_effect_frame`,
   `rb3d_view_effect_seek` and `rb3d_view_bones`. Costs: nothing without an effect; the Lab's effects
   read and checked in under a millisecond, built in 0.1 to 0.8 ms when the model loads.
+- **The Data tab: the game's tables** as rows and columns. Each block of an `.ex` file (Rance 01's
+  and 03's, and the one in Rance 03's sound archive: tables, lists, trees by their paths, a file's
+  single values together), each `.acx` file of the game's `Data` folder (Rance Quest's and Rance
+  VI's) and Rance Quest's `MonsterInfo.txt` (its 3D monsters, a row each, their motions as columns),
+  read with libsys4 as the game reads them, by the rance_core library's `data.c`
+  (`data_read`, `data_find`, `data_cell`, `data_link`, `data_save_tsv`). On the left the tables by
+  their file, the ones with a title first, with a search over their names; in the middle the table
+  with a search over its cells and a column sorted by a click on its title (numbers as numbers, then
+  the other way, then the file's order), its rows clipped; on the right the row picked, each cell
+  whole with its pictures larger. A cell that names one of the game's files shows it and opens it in
+  its tab: a CG by its name in the archive (with the archive's own prefix, Rance 03's `trim_` and
+  Rance 01's `_`, or the one the profile gives) or by its number, a track, a voice, a 3D model's
+  folder (`data_has_model`). **Save the table (.tsv)...** saves it, or the rows a search keeps in
+  the order shown, as UTF-8 TSV with the columns' names first; **Save all the tables...** each into a
+  folder per file. Every table appears for every game; a game with none says so.
+- **The profiles name the tables** (`games/README.md`): `table` (an English title), `columns` and
+  `column` (titles for the columns, as an `.acx` names none: the game's own fields, in English, for
+  Rance Quest's and Rance VI's; and links: `cg`, `cgname`, `cgname=PREFIX`, `cgname+COLUMN` for the
+  CG mode's base name and its numbers, `music`, `voice`, `3d=KIND`) and `name` (the files a column
+  names get another column's text: Rance 01's and 03's monsters, characters, items, skills, chips,
+  places, backgrounds, standing pictures and name tags in the CGs tab, as "Helmanian Infantry:
+  monster", their music in the Music tab, and who says each of Rance 03's 1,266 system voices and
+  what in the Voices tab). The audio tabs show and search by that name (`audio_entry`'s `label`).
+- **`--table NAME --out FILE.tsv`** saves a table for a script, **`--table list`** prints the tables
+  with their counts, **`--shot data [--select N|NAME] [--search TEXT]`** draws the tab, and
+  `--check`'s JSON has `data`: the files, tables, rows, the cells that name a file and those that find
+  it, each table's, and the cells of another type than their column's (Rance 03 has 247, which
+  libsys4 warns about; they are counted and its warnings kept off). A profile line about a table or
+  a column the game lacks fails the check.
+- Costs of the Data tab: nothing until it opens, unless the profile names files from the tables
+  (Rance 01 and 03, read when the game opens: 5.6 ms and 59 to 83 ms); otherwise read when the tab
+  first opens (Rance Quest 13.4 ms, Rance VI 9.3, Sengoku Rance 2.2, Rance 02 0.6). A search over
+  the largest table (Rance 03's 17,913 voices' loops) 2.1 ms at each change of its text, a sort 10
+  to 21 ms at a click, a frame of the table 0.03 to 0.12 ms (its rows clipped; 0.9 to 2.5 ms on the
+  first frame of a table, its columns measured).
 
 ## 1.4.1 (not released)
 

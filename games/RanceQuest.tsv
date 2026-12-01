@@ -34,3 +34,21 @@ look	215	warp-2
 look	216	event-2
 look	217	escape
 look	218	event-4
+
+# The game's tables, for the Data tab (games/README.md). An .acx names no column: these are the
+# fields of the game's structures each is read into (T_BattleBackInfo, T_MapInfo, T_ObjectInfo,
+# T_BillboardInfo; a billboard's picture is no CG of the archive); MonsterInfo.txt names its own.
+table	BattleBackground	Fight backgrounds
+columns	BattleBackground	No	Folder:3d=BG	Red	Green	Blue	Alpha	Filter	Comment
+table	MapInfo	Rooms
+columns	MapInfo	No	Folder:3d=Map	X	Y	Direction	Name
+table	MapObject	Map objects
+columns	MapObject	No	Folder:3d=Etc	Walk flag	State	Begin	End	Loop begin	Loop end	FPS
+table	Billboard	Billboards
+columns	Billboard	Picture	Pictures	Size	Offset X	Offset Y	Offset Z	Draw type	Walk flag	State	Begin	End	Loop begin	Loop end	FPS
+table	モンスター	3D monsters (MonsterInfo)
+column	モンスター	データ	-:3d=Chara,Etc
+table	kern256	Kerning, font 256
+table	kern257	Kerning, font 257
+table	kern258	Kerning, font 258
+table	kern258-18	Kerning, font 258 at 18

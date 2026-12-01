@@ -62,6 +62,8 @@ static struct {
 	const char *game;
 	bool check;
 	const char *out;
+	const char *table;         /* --table: a table of the game's saved as TSV */
+	const char *search;        /* --search: the Data tab's search over a table's cells (--shot data) */
 	int shot_tab;
 	const char *shot_path;
 	int select;
@@ -153,10 +155,12 @@ static void usage(void)
 	       "      the Cockroach in a fight, every frame drawn (exit 3 when RQ MOD refuses it)\n"
 	       "  " APP_EXE " --shot TAB FILE.png [--game DIR] [--select N|NAME] [--grid] [--frame N] [--file PATH]\n"
 	       "            [--motion NAME] [--fight BG] [--fight-camera] [--walk] [--bones] [--size WxH] [--scale F]\n"
-	       "      TAB: cgs, flash, music, sounds, voices, 3d, textures, pictures, dungeons or names\n"
+	       "      TAB: cgs, flash, music, sounds, voices, 3d, textures, pictures, dungeons, names or data\n"
 	       "      --select N: the CG number (cgs), else the place in the list; a Flash file's name (flash),\n"
 	       "      a model's folder, Kind/folder (3d: Chara/gokiburi, Etc/takarabako) or a model's number\n"
 	       "      (3d: 100122, rq.Chara's model, with that MonsterInfo entry's motions)\n"
+	       "      --select N or NAME: a table (data) by its place in the list (from 0), its name or its title;\n"
+	       "      --search TEXT: its rows that have TEXT in a cell (data)\n"
 	       "      --grid: the grid of pictures; --frame N: the Flash file's frame (from 1), or the motion's\n"
 	       "      (3d; default: the frame the game puts it on)\n"
 	       "      --file PATH: a .swf or .aff from disk in the Flash tab\n"
@@ -191,6 +195,11 @@ static void usage(void)
 	       "      picked (default the Cockroach, gokiburi, in a fight on bgA_00_douk by the fight's camera),\n"
 	       "      --frame N its frame (default its middle); --bone NAME: the bone its places named \"\" are\n"
 	       "      on; --at X,Y,Z: played at that point (metres: x right, y up, z away from the camera)\n"
+	       "  " APP_EXE " --table NAME --out FILE.tsv [--game DIR]\n"
+	       "  " APP_EXE " --table list [--game DIR]\n"
+	       "      one of the game's tables (the Data tab's: an .ex block, an .acx file, MonsterInfo.txt) by its\n"
+	       "      name or title, as TSV in UTF-8 with its columns' names first; list: a line a table (its file,\n"
+	       "      name, title, rows, columns, the cells that name a file the browser has, and all such cells)\n"
 	       "  " APP_EXE " --layout-of OUT.json --select NAME [--skin NAME] [--no-props] [--game DIR]\n"
 	       "  " APP_EXE " --layout-of DIR --all [--skin NAME] [--no-props] [--game DIR]\n"
 	       "      a stock room of one of RQ MOD's skins read as a layout of cells (rq.dungeon.room's layout):\n"
@@ -226,7 +235,7 @@ static void usage(void)
 static void on_error(const char *msg)
 {
 	if (A.check || A.shot_path || A.export_out || A.roundtrip_out || A.tex_out || A.decode_in || A.check_model ||
-	    A.layout_of) {
+	    A.layout_of || A.table) {
 		fprintf(stderr, "%s\n", msg);
 		return;
 	}
@@ -277,7 +286,7 @@ static bool find_game(char *out, size_t n)
 		snprintf(out, n, "%s", last);
 		return true;
 	}
-	if (A.check || A.shot_path || A.export_out || A.tex_out || A.check_model || A.layout_of)
+	if (A.check || A.shot_path || A.export_out || A.tex_out || A.check_model || A.layout_of || A.table)
 		return false;
 	return pick_game(out, n);
 }
@@ -290,6 +299,8 @@ static void parse_args(int argc, char **argv)
 			A.game = argv[++i];
 		} else if (!strcmp(a, "--check")) {
 			A.check = true;
+		} else if (!strcmp(a, "--table") && i + 1 < argc) {
+			A.table = argv[++i];
 		} else if (!strcmp(a, "--out") && i + 1 < argc) {
 			A.out = argv[++i];
 		} else if (!strcmp(a, "--shot") && i + 2 < argc) {
@@ -306,6 +317,8 @@ static void parse_args(int argc, char **argv)
 				A.select = (int)n;
 			else
 				A.select_name = v;
+		} else if (!strcmp(a, "--search") && i + 1 < argc) {
+			A.search = argv[++i];
 		} else if (!strcmp(a, "--grid")) {
 			A.grid = true;
 		} else if (!strcmp(a, "--frame") && i + 1 < argc) {
@@ -555,9 +568,9 @@ static float display_scale(int display)
 /* ---- one frame ---- */
 
 static const char *tab_labels[TAB_COUNT] = { "CGs", "Flash", "Music", "Sounds", "Voices", "3D models", "3D textures",
-                                             "Other pictures", "Dungeon textures", "Names" };
+                                             "Other pictures", "Dungeon textures", "Names", "Data" };
 static void (*const tab_fns[TAB_COUNT])(void) = { tab_cgs, tab_flash, tab_music, tab_sounds, tab_voices, tab_3d,
-                                                  tab_textures, tab_alk, tab_dungeons, tab_names };
+                                                  tab_textures, tab_alk, tab_dungeons, tab_names, tab_data };
 
 bool tab_shown(int t)
 {
@@ -572,6 +585,7 @@ bool tab_shown(int t)
 	case TAB_PICTURES: return G.sets[PK_ALK].n > 0;
 	case TAB_DUNGEONS: return G.sets[PK_DTX].n > 0;
 	case TAB_NAMES: return G.rq && G.nkinds > 0;
+	case TAB_DATA: return true;   /* read when it opens; it says when the game has no tables */
 	}
 	return false;
 }
@@ -737,6 +751,7 @@ static void select_for_shot(void)
 	case TAB_PICTURES: set_select(PK_ALK, A.select); pictures_grid(PK_ALK, A.grid); break;
 	case TAB_DUNGEONS: set_select(PK_DTX, A.select); pictures_grid(PK_DTX, A.grid); break;
 	case TAB_NAMES: names_select(A.select); break;
+	case TAB_DATA: data_select(A.select, A.select_name, A.search); break;
 	}
 	UI.want_tab = A.shot_tab;
 }
@@ -753,12 +768,13 @@ int main(int argc, char **argv)
 {
 	parse_args(argc, argv);
 	if (A.check || A.export_out || A.roundtrip_out || A.tex_out || A.decode_in || A.ntries || A.view_only || A.check_model ||
-	    A.layout_of)
+	    A.layout_of || A.table)
 		win_attach_console();
 	sys_silent = true;
 	sys_error_handler = on_error;
 	win_init();
 	CORE.status = core_message;
+	data_has_model = tab3d_has_model;
 	/* the command line's options that go together, before anything opens */
 	bool shot3d = A.shot_path && A.shot_tab == TAB_3D;
 	if ((A.ntries && !(A.export_out || shot3d)) || (A.view_only && !shot3d) ||
@@ -773,7 +789,8 @@ int main(int argc, char **argv)
 	    (A.model && shot3d && (A.select >= 0 || A.select_name)) || (A.model && (A.export_out || A.roundtrip_out || A.tex_out)) ||
 	    (A.background && !(A.check_model || (A.model && shot3d))) || (A.background && (A.room || A.layout || A.moves_for)) ||
 	    (A.monster && !shot3d) || (A.effect && (!shot3d || A.model)) || ((A.bone || A.at_given) && !A.effect) ||
-	    (A.bone && A.at_given) ||
+	    (A.bone && A.at_given) || (A.search && !(A.shot_path && A.shot_tab == TAB_DATA)) ||
+	    (A.table && (A.check || A.shot_path || A.export_out || A.roundtrip_out || A.tex_out || A.check_model)) ||
 	    ((A.light || A.ambient || A.fog || A.color || A.no_places) && !(A.model && shot3d && A.background))) {
 		usage();
 		return 2;
@@ -796,7 +813,7 @@ int main(int argc, char **argv)
 			                       A.background ? 3 : A.layout ? 2 : A.room ? 1 : 0, A.export_room);
 		if (A.check)
 			return run_check(dir[0] ? dir : "(none)", A.out);
-		if (A.shot_path || A.export_out || A.roundtrip_out || A.tex_out || A.layout_of)
+		if (A.shot_path || A.export_out || A.roundtrip_out || A.tex_out || A.layout_of || A.table)
 			fprintf(stderr, APP_EXE ": no game folder (use --game DIR)\n");
 		return 1;
 	}
@@ -816,6 +833,8 @@ int main(int argc, char **argv)
 	}
 	if (A.check)
 		return run_check(dir, A.out);
+	if (A.table)
+		return run_table(dir, A.table, A.out);
 	if (A.tex_out) {
 		char num[32];
 		const char *select = A.select_name;
@@ -890,15 +909,18 @@ int main(int argc, char **argv)
 		fprintf(stderr, APP_EXE ": %s has no %s tab\n", G.title, tab_keys[A.shot_tab]);
 		return 1;
 	}
-	/* A name is a Flash file's or a 3D model's: a shot of another would pass for it. */
+	/* A name is a Flash file's, a 3D model's or a table's: a shot of another would pass for it. */
 	if (A.shot_path && A.select_name) {
 		bool found = A.shot_tab == TAB_FLASH ? (A.file || flash_select_name(A.select_name))
-		           : A.shot_tab == TAB_3D ? tab3d_select_name(A.select_name) : false;
+		           : A.shot_tab == TAB_3D ? tab3d_select_name(A.select_name)
+		           : A.shot_tab == TAB_DATA ? data_select(-1, A.select_name, A.search) : false;
 		if (!found) {
-			if (A.shot_tab != TAB_FLASH && A.shot_tab != TAB_3D)
-				fprintf(stderr, APP_EXE ": --select takes a name only for the flash and 3d tabs\n");
+			if (A.shot_tab != TAB_FLASH && A.shot_tab != TAB_3D && A.shot_tab != TAB_DATA)
+				fprintf(stderr, APP_EXE ": --select takes a name only for the flash, 3d and data tabs\n");
 			else if (A.shot_tab == TAB_FLASH)
 				fprintf(stderr, APP_EXE ": %s has no Flash file named %s\n", G.title, A.select_name);
+			else if (A.shot_tab == TAB_DATA)
+				fprintf(stderr, APP_EXE ": %s has no table named %s (--table list names them)\n", G.title, A.select_name);
 			else
 				fprintf(stderr, APP_EXE ": %s has no 3D model named %s\n", G.title, A.select_name);
 			return 1;

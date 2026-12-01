@@ -30,6 +30,7 @@ int tab3d_count(void) { return 0; }
 void tab_3d(void) { }
 void tab3d_select(int i) { (void)i; }
 bool tab3d_select_name(const char *name) { (void)name; return false; }
+bool tab3d_has_model(const char *kind, const char *folder) { (void)kind; (void)folder; return true; }
 bool tab3d_shot(const struct shot3d *s, char *err, size_t n)
 {
 	(void)s;
@@ -3950,6 +3951,17 @@ bool tab3d_select_name(const char *name)
 		return false;
 	tab3d_select(i);
 	return true;
+}
+
+/* Whether the game has a model's folder of a kind ("Chara", "Map", "BG", "Etc"), for the Data tab's
+ * links. */
+bool tab3d_has_model(const char *kind, const char *folder)
+{
+	init();
+	for (int k = 0; k < RB3D_NKINDS; k++)
+		if (!strcasecmp(kind, rb3d_kind_folders[k]))
+			return rb3d_list_find(&T.l, k, folder) >= 0;
+	return false;
 }
 
 /* Up to max numbers from "a,b,c"; how many, or -1 when one does not read. */

@@ -16,6 +16,7 @@
 /* ---- --check (check.c) ---- */
 
 int run_check(const char *dir, const char *out_path);
+int run_table(const char *dir, const char *name, const char *out);
 bool font_has_japanese(const char *path);
 /* --decode FILE.png OUT.rgba: RQ MOD's PNG reader (rq_pixels), or libsys4's (libsys4 true); the raw
  * RGBA written to out and "WxH alpha=0|1" printed. 0, or 1 with the reason on stderr. */
@@ -98,7 +99,7 @@ void win_last_dir(const char *path);   /* remember the folder of a saved file */
 /* ---- the tabs ---- */
 
 enum tab { TAB_CGS, TAB_FLASH, TAB_MUSIC, TAB_SOUNDS, TAB_VOICES, TAB_3D, TAB_TEXTURES, TAB_PICTURES,
-           TAB_DUNGEONS, TAB_NAMES, TAB_COUNT };
+           TAB_DUNGEONS, TAB_NAMES, TAB_DATA, TAB_COUNT };
 extern const char *const tab_keys[TAB_COUNT];
 bool tab_shown(int tab);   /* the game has this kind of file */
 
@@ -149,6 +150,9 @@ void music_select(int no);
 void sounds_select(int no);
 void voices_select(int no);
 void names_select(int kind);
+/* The Data tab (tab_data.c): the game's tables. */
+void tab_data(void);
+bool data_select(int i, const char *name, const char *search);   /* --shot data; false: no such table */
 /* The 3D tab (tab_3d.c): the game's 3D models, drawn by the 3D view when the build has it. */
 void tab_3d(void);
 int tab3d_count(void);                     /* the game's 3D models; 0 without the 3D view */
@@ -156,6 +160,7 @@ void tab3d_select(int i);                  /* by the place in the list */
 /* By the model's folder ("gokiburi"), with its kind's folder when two kinds have one of that name
  * ("Etc/takarabako"); false: none. */
 bool tab3d_select_name(const char *name);
+bool tab3d_has_model(const char *kind, const char *folder);   /* data_has_model */
 /* What --shot draws in the 3D tab. */
 struct shot3d {
 	const char *motion;   /* a MOT's name or the game's name for one, "none": the rest pose, NULL: the first the game plays */

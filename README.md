@@ -22,9 +22,9 @@ contains nothing of their games: it reads the copy on your own computer.
 | Rance Quest Magnum | Tested. Also shows RQ MOD's names for characters, items and music, and the Lua line a mod uses for each file. |
 | Rance VI - Collapse of Zeth (MangaGamer's English release) | Tested. |
 | Sengoku Rance | Tested. |
-| Rance 01: Quest for Hikari | Tested. |
+| Rance 01: Quest for Hikari | Tested. Its tables, with English names for its music, monsters, chips and places. |
 | Rance 02: The Rebellious Maidens | Tested. |
-| Rance 03: Leazas Kanraku | Tested. Its music with each track's loop, and its voices. |
+| Rance 03: Leazas Kanraku | Tested. Its music with each track's loop, its voices, and its tables, with English names for its music, system voices (who says what), monsters, characters, items and skills. |
 | Other System 4 games (Rance IX, Rance X, and AliceSoft's other System 4 games) | Open, marked **not tested**: the browser finds their files by the rules every System 4 game follows, but nobody has checked them yet. Some kinds of file may be missing or read wrong. |
 
 Games on older engines (System 3 and before: Rance 1 to 5D, Kichikuou Rance) do not open.
@@ -47,6 +47,7 @@ Each tab appears when the game has that kind of file.
 | **Other pictures** | Pictures kept in `.alk` files (Rance VI's event pictures, the AliceSoft logo). | `*.alk` |
 | **Dungeon textures** | Each dungeon's walls, floors, ceilings, stairs, doors, sky and light maps (Rance VI). | a `.dlf` file |
 | **Names** | Rance Quest only: RQ MOD's names, with a picture where one is known (a monster's is its 3D model, which opens in the 3D tab). | built in |
+| **Data** | The game's tables as rows and columns: monsters, items, skills, cards, dungeons, music, the CG mode (Rance 01 and 03), fight backgrounds, rooms and map objects (Rance Quest), characters and actions (Rance VI). A cell that names a picture, a track, a voice or a 3D model shows it and opens it in its tab. Each table saves as TSV. | `<game>.ex`, `Data\*.acx`, `Data\MonsterInfo.txt` in `ReignData.red` |
 
 Every picture saves as PNG, alone or all the ones a search shows at once. Music and sounds save as the
 OGG the game stores. A picture whose see-through is kept in a separate mask (Rance VI's battle
@@ -198,11 +199,38 @@ of your own from in RQ Map Editor.
 The tab needs OpenGL 3.1; on a PC with less it says so, and the other tabs work. It shows when the
 game has Rance Quest's 3D files.
 
+### The game's tables
+
+The **Data** tab lists the game's tables by the file that holds them: each block of an `.ex` file
+(Rance 01's and 03's, and the one in Rance 03's sound archive), each `.acx` file in the game's
+`Data` folder (Rance Quest's fight backgrounds, rooms, map objects and billboards; Rance VI's
+characters, enemies and their actions) and Rance Quest's `MonsterInfo.txt` (its 3D monsters and
+their motions). The ones a creator looks for first have English titles; an `.acx` names no column,
+so the profile gives its columns the names of the game's own fields, in English.
+
+- A search over the tables' names; another over the shown table's cells, showing the rows that
+  have the text in any cell. A click on a column's title sorts by it (numbers as numbers), a second
+  the other way, a third back to the file's order.
+- A cell that names one of the game's files shows it: a CG's picture beside its name (by its name,
+  or its number where the profile says so), a track, a voice or a 3D model's folder, in blue, opening
+  it in its tab. Pick a row to see every cell of it at the right, with its pictures larger.
+- **Save the table (.tsv)...** saves the table, or the rows a search keeps in the order shown, as TSV
+  in UTF-8 with the columns' names on its first line, for a spreadsheet or a wiki. **Save all the
+  tables...** saves each one into a folder per file.
+- The tables also name the game's files in the other tabs: the CGs tab shows a monster's picture as
+  "Helmanian Infantry: monster" and finds it by that; the Music tab shows Rance 03's "R!R!R!"; the
+  Voices tab shows who says each of Rance 03's system voices and what (`games/README.md`).
+
+The tables are read when the tab first opens (Rance Quest's 9 in about 13 ms), or when the game
+opens for a game whose profile names files from them (Rance 03's 132 in 60 to 80 ms).
+
 ### On the command line
 
 ```
 rance-browser [--game DIR] [--scale F] [FILE.aff|FILE.swf|FILE.glb|FILE.gltf]
 rance-browser --check [--game DIR] [--out FILE]
+rance-browser --table NAME --out FILE.tsv [--game DIR]
+rance-browser --table list [--game DIR]
 rance-browser --check-model FILE [--game DIR] [--animations-for MODEL | --room | --layout | --background]
               [--export-room OUT.glb] [--out FILE.json]
 rance-browser --shot TAB FILE.png [--game DIR] [--select N|NAME] [--grid] [--frame N] [--file PATH]
@@ -212,7 +240,7 @@ rance-browser --shot TAB FILE.png [--game DIR] [--select N|NAME] [--grid] [--fra
               [--skin NAME|own]
               [--model FILE --background] [--monster N|none] [--light X,Y,Z[,R,G,B]] [--ambient R,G,B]
               [--fog NEAR,FAR,R,G,B] [--color R,G,B[,MODE[,ALPHA]]] [--no-places]
-              [--effect FILE.json [--bone NAME | --at X,Y,Z]]
+              [--effect FILE.json [--bone NAME | --at X,Y,Z]] [--search TEXT]
 rance-browser --layout-of OUT.json --select NAME [--skin NAME] [--no-props] [--game DIR]
 rance-browser --layout-of DIR --all [--skin NAME] [--no-props] [--game DIR]
 rance-browser --export OUT.glb --select NAME [--game DIR] [--texture NAME=FILE.png[,...]]...
@@ -230,8 +258,8 @@ rance-browser --recolor FILE.png OUT.rgba HUE[,SATURATION[,LIGHTNESS]]
 - `--check` opens every archive, decodes the first, middle and last picture of each group, reads
   every track's loop and every sound, the first, middle and last voice of each folder, checks every
   Flash file and plays it to its end, reads every 3D model and motion and draws each model through
-  its motions and each texture's UV map, and prints the counts as JSON (exit 1 when something
-  failed).
+  its motions and each texture's UV map, reads every table of the Data tab and counts the cells
+  that find the file they name, and prints the counts as JSON (exit 1 when something failed).
 - `--check-model FILE` reads a model of a mod's own (`.glb`, or `.gltf` with its files beside it) as
   RQ MOD reads it and prints each error and note, what the model holds and the animation each moment
   of a fight plays; with the game found, it also draws the model through every frame of each
@@ -263,7 +291,9 @@ rance-browser --recolor FILE.png OUT.rgba HUE[,SATURATION[,LIGHTNESS]]
   names and the Lua lines (`effect` in the JSON); with the game found, it is played on the Cockroach
   in a fight, every frame drawn. The exit code is 3 when RQ MOD would refuse it.
 - `--shot` draws one tab without a window and saves it: `cgs`, `flash`, `music`, `sounds`, `voices`,
-  `3d`, `textures`, `pictures`, `dungeons` or `names`. In the Flash tab, `--select` also takes a file's name,
+  `3d`, `textures`, `pictures`, `dungeons`, `names` or `data`. In the Data tab, `--select` takes a
+  table's place in the list (from 0), its name or its title (`Monsters`), and `--search TEXT` keeps
+  the rows that have TEXT in a cell; its first row is picked. In the Flash tab, `--select` also takes a file's name,
   `--frame` the frame to draw (from 1) and `--file` a file from disk. In the 3D tab, `--select` takes
   a model's folder (`gokiburi`, or `Chara/gokiburi` when two kinds have one of that name) or a
   monster's model number from the game's data (`100122`, with the motions of its entry in the game's
@@ -293,6 +323,9 @@ rance-browser --recolor FILE.png OUT.rgba HUE[,SATURATION[,LIGHTNESS]]
   picked (the Cockroach by default, in a fight on `bgA_00_douk` by the fight's camera) and draws it at
   `--frame N` (its middle by default), its places named `""` on the bone `--bone NAME`, or at the point
   `--at X,Y,Z` (metres: x to the right, y up, z away from the camera).
+- `--table NAME --out FILE.tsv` saves one of the game's tables (by its name or title, as the Data
+  tab lists it) as TSV in UTF-8, its columns' names first; `--table list` prints a line a table: its
+  file, name, title, rows, columns, the cells that name a file the browser has, and all such cells.
 - `--layout-of OUT.json --select NAME` writes a stock room of RQ MOD's skins (`mapE_news01`) as a
   layout of cells, as the 3D tab's **Save the layout** does: its floor cells, each cell's floor tile,
   its props and a start on the floor cell nearest the middle, in its own skin or the one `--skin`

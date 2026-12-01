@@ -1172,5 +1172,8 @@ bool game_open(const char *dir)
 		link_music_names();
 	}
 	find_font();
+	/* the names the game's tables give its files, when the profile asks for them */
+	if (data_profile_names())
+		data_read();
 	return true;
 }

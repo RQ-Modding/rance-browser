@@ -19,3 +19,49 @@ folder	システム	Interface
 folder	サムネ	Scene CG thumbnails
 folder	trim_システム	Party standing pictures (small)
 folder	ダンジョン	Minimap
+
+# The game's tables (Rance03.ex), for the Data tab (games/README.md): titles, the columns that name
+# a track, a voice or a CG the browser would not find by itself, and the names they give the game's
+# files. The CG mode's cells are numbers after its base name.
+table	音楽情報	Music
+column	音楽情報	id	-:music
+name	音楽情報	id	songName	music
+table	システムボイス情報	System voices
+column	システムボイス情報	voice	-:voice
+name	システムボイス情報	voice	playerId	voice	text
+table	モンスター情報	Monsters
+name	モンスター情報	imageName	name	cg	monster
+table	プレイヤー情報	Characters
+name	プレイヤー情報	imageName	name	cg	character
+table	アイテム情報	Items
+name	アイテム情報	iconImageName	name	cg	item
+table	プレイヤー攻撃スキル情報	Skills
+name	プレイヤー攻撃スキル情報	iconImageName	name	cg	skill
+table	状態異常情報	Status effects
+name	状態異常情報	imageName	name	cg	status effect
+table	カード情報	Cards
+table	戦闘背景情報	Fight backgrounds
+name	戦闘背景情報	imageName	id	cg	fight background
+table	ダンジョン情報	Dungeons
+column	ダンジョン情報	musicId	-:music
+name	ダンジョン情報	backGroundImage	caption	cg	dungeon
+name	ダンジョン情報	flatTitle	caption	cg	dungeon's name
+table	マップ場所	Map places
+column	マップ場所	musicId	-:music
+table	マップエンカウントモンスターグループ情報	Monster groups
+column	マップエンカウントモンスターグループ情報	musicId	-:music
+table	ＡＤＶエディタ背景情報	Backgrounds, named for the scenes
+name	ＡＤＶエディタ背景情報	cgName	name	cg	background
+table	ＡＤＶエディタ立ち絵情報	Standing pictures, named for the scenes
+name	ＡＤＶエディタ立ち絵情報	cgName	name	cg	standing picture
+table	ＡＤＶエディタ立ち絵背情報	Characters from behind, named for the scenes
+name	ＡＤＶエディタ立ち絵背情報	cgName	name	cg	from behind
+table	ＡＤＶエディタ名札情報	Name tags
+name	ＡＤＶエディタ名札情報	cgName	name	cg	name tag
+table	ＣＧモード情報	The CG mode
+columns	ＣＧモード情報	-	-	-:cgname+baseName	-:cgname+baseName	-:cgname+baseName	-:cgname+baseName	-:cgname+baseName	-:cgname+baseName	-:cgname+baseName	-:cgname+baseName	-:cgname+baseName	-:cgname+baseName	-:cgname+baseName	-:cgname+baseName	-:cgname+baseName	-:cgname+baseName	-:cgname+baseName	-:cgname+baseName	-:cgname+baseName	-:cgname+baseName	-:cgname+baseName	-:cgname+baseName	-:cgname+baseName	-:cgname+baseName	-:cgname+baseName	-:cgname+baseName	-:cgname+baseName	-:cgname+baseName	-:cgname+baseName	-:cgname+baseName	-:cgname+baseName	-:cgname+baseName
+table	回想モード情報	The recollection mode
+table	ランダムカードグループ	Random card groups
+table	プレイヤーバフ情報	Characters' buffs
+table	モンスターバフ情報	Monsters' buffs
+table	ゼロスリースキル情報	Zero-Three skills

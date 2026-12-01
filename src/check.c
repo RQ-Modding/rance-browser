@@ -519,6 +519,98 @@ static cJSON *check_names(void)
 	return o;
 }
 
+/* The game's tables (the Data tab): each file read, each table's rows and the cells that name a file
+ * and find it. A profile line about a table the game lacks fails. */
+static cJSON *check_data(void)
+{
+	data_read();
+	cJSON *o = cJSON_CreateObject();
+	int rows = 0, links = 0, cells = 0, mixed = 0, titled = 0;
+	cJSON *list = cJSON_CreateArray();
+	for (int i = 0; i < DATA.n; i++) {
+		const struct dt_table *t = &DATA.t[i];
+		rows += t->nrows;
+		mixed += t->mixed;
+		titled += t->title != NULL;
+		links += t->nlinks;
+		cells += t->nlink_cells;
+		cJSON *e = cJSON_CreateObject();
+		cJSON_AddStringToObject(e, "file", t->file);
+		cJSON_AddStringToObject(e, "name", t->name);
+		if (t->title)
+			cJSON_AddStringToObject(e, "title", t->title);
+		cJSON_AddStringToObject(e, "kind", t->kind);
+		cJSON_AddNumberToObject(e, "rows", t->nrows);
+		cJSON_AddNumberToObject(e, "columns", t->ncols);
+		if (t->nlink_cells) {
+			cJSON_AddNumberToObject(e, "links", t->nlinks);
+			cJSON_AddNumberToObject(e, "link_cells", t->nlink_cells);
+			cJSON *cols = cJSON_AddArrayToObject(e, "linked_columns");
+			for (int c = 0; c < t->ncols; c++)
+				if (t->cols[c].link)
+					cJSON_AddItemToArray(cols, cJSON_CreateString(t->cols[c].name));
+		}
+		if (t->mixed)
+			cJSON_AddNumberToObject(e, "mixed_cells", t->mixed);
+		cJSON_AddItemToArray(list, e);
+	}
+	cJSON_AddNumberToObject(o, "files", DATA.files);
+	cJSON_AddNumberToObject(o, "bytes", (double)DATA.bytes);
+	cJSON_AddNumberToObject(o, "tables", DATA.n);
+	cJSON_AddNumberToObject(o, "rows", rows);
+	cJSON_AddNumberToObject(o, "links", links);
+	cJSON_AddNumberToObject(o, "link_cells", cells);
+	cJSON_AddNumberToObject(o, "named", DATA.named);
+	cJSON_AddNumberToObject(o, "titled", titled);
+	cJSON_AddNumberToObject(o, "mixed_cells", mixed);
+	cJSON_AddNumberToObject(o, "ms", (int)(DATA.ms * 10 + 0.5) / 10.0);
+	if (DATA.errors[0]) {
+		cJSON_AddStringToObject(o, "errors", DATA.errors);
+		char buf[1200];
+		snprintf(buf, sizeof buf, "data: %s", DATA.errors);
+		cJSON_AddItemToArray(failures, cJSON_CreateString(buf));
+	}
+	cJSON_AddItemToObject(o, "list", list);
+	return o;
+}
+
+/* --table NAME --out FILE.tsv: one table of the game's for a script; NAME as data_find takes it,
+ * "list" for the tables' names. */
+int run_table(const char *dir, const char *name, const char *out)
+{
+	if (!game_open(dir)) {
+		fprintf(stderr, APP_EXE ": could not open the game in %s: %s\n", dir, G.errors);
+		return 1;
+	}
+	data_read();
+	if (!strcmp(name, "list")) {
+		/* a line a table: its file, name, title, rows, columns, the cells that name a file and find it,
+		   and all such cells */
+		for (int i = 0; i < DATA.n; i++)
+			printf("%s\t%s\t%s\t%d\t%d\t%d\t%d\n", DATA.t[i].file, DATA.t[i].name, DATA.t[i].title ? DATA.t[i].title : "",
+			       DATA.t[i].nrows, DATA.t[i].ncols, DATA.t[i].nlinks, DATA.t[i].nlink_cells);
+		printf("(%d files, %d tables, %.1f ms)\n", DATA.files, DATA.n, DATA.ms);
+		fflush(stdout);
+		return 0;
+	}
+	int i = data_find(name);
+	if (i < 0) {
+		fprintf(stderr, APP_EXE ": %s has no table %s (--table list names them)\n", G.title, name);
+		return 1;
+	}
+	if (!out) {
+		fprintf(stderr, APP_EXE ": --table needs --out FILE.tsv\n");
+		return 2;
+	}
+	if (!data_save_tsv(&DATA.t[i], NULL, 0, out)) {
+		fprintf(stderr, APP_EXE ": could not write %s\n", out);
+		return 1;
+	}
+	printf("%s: %d rows, %d columns\n", DATA.t[i].name, DATA.t[i].nrows, DATA.t[i].ncols);
+	fflush(stdout);
+	return 0;
+}
+
 /* --decode and --decode-libsys4, for the checks: a PNG read as RQ MOD reads a mod's picture on a 3D
  * texture (rq_pixels, with its limit of 4096 a side), or as libsys4 reads one of the game's. */
 int run_decode(const char *in, const char *out, bool libsys4)
@@ -613,6 +705,7 @@ int run_check(const char *dir, const char *out_path)
 #endif
 		if (G.rq)
 			cJSON_AddItemToObject(root, "names", check_names());
+		cJSON_AddItemToObject(root, "data", check_data());
 		cJSON *font = cJSON_AddObjectToObject(root, "font");
 		cJSON_AddStringToObject(font, "file", G.font);
 		bool jp = G.font[0] && font_has_japanese(G.font);

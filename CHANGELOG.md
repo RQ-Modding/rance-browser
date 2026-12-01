@@ -183,6 +183,37 @@ so, and the export's files kept whole through Blender.
   `rq_layout_own`, `rq_layout_own_picture`, `rq_layout_own_floor`, `rq_layout_own_prop`,
   `rq_layout_squares`, copied from RQ MOD, which never calls them). Costs: a skin file read and its
   room of samples built and checked in 2.8 to 4.1 ms; its picture made a texture once a change.
+- **A fight background of a mod's own** (RQ MOD 2.76.0's `rq.battle.background`) opens in the 3D tab:
+  a file in a folder named `backgrounds`, or any with **Read it as a fight background**. It is read
+  as RQ MOD reads one and checked by the fight's camera and places as RQ MOD checks one (the
+  converter's copy has RQ MOD's `rq_glb_background_check`: refused when every point lies behind the
+  camera; notes for each of the monsters' five places with no floor within 0.5 m of 0 m under it, for
+  triangles past the view's end at 50 m, and for bones and animations, which a background does not
+  play), drawn by the fight's camera in the fight's view of 1024 by 378 with a monster on each of
+  the five places (the Cockroach, or one picked; at its own size, turned as its place turns it,
+  playing its idle, casting its shadow) and a ring on each place, green with a floor under it, red
+  without. On the right, its places, then its light, ambient, fog and colour as its Lua line gives
+  them, drawn as RQ MOD draws them in a fight (the light and ambient lighting the lit materials
+  half-Lambert, the fog linear from the camera, the colour laid over the view by the fight camera:
+  multiplied, added or at its alpha), and the `rq.battle.background` line with them and a fight on
+  it. The file is read again when it changes.
+- **The game's fight backgrounds by the fight camera** have their row's colour laid over the view, as
+  the game lays it (the castle's, the waterway's, the dungeon's, the castle passage's and the night
+  forest's multiplied 180, 200, 230; underwater's added 0, 20, 35), with **Its colour** to see the
+  background without it, and the five monsters too (**Monsters**: the Cockroach, or one picked; a
+  monster on one of them keeps its fight of one). The 3D library's `rb3d_view_crowd`,
+  `rb3d_view_fight_look`, `rb3d_fight_look_of` and `rb3d_view_set_places`; `rb3d_model`'s
+  `bg_color` and `bg_filter` from `BattleBackground.acx`.
+- **`--check-model FILE --background`** reads the file as a fight background: each place's floor, the
+  notes, the `rq.battle.background` line (`background` in the JSON, `read_as` `"background"`), and
+  with the game it is drawn by the fight's camera, then with the Cockroach on its places; exit 3 when
+  RQ MOD refuses it. **`--shot 3d --model FILE --background`** draws it so, with **`--monster N`**
+  (`none`: no monster; also on one of the game's backgrounds), its look as the line gives it
+  (**`--light X,Y,Z[,R,G,B]`**, **`--ambient R,G,B`**, **`--fog NEAR,FAR,R,G,B`**, **`--color
+  R,G,B[,MODE[,ALPHA]]`**) and **`--no-places`**. The Cave's, the Forest's and the castle's exports
+  given back as a background are drawn as the game's own, pixel for pixel (the castle's with its row's
+  colour given as `--color`). Costs: nothing for a monster or a room; on a background, the five
+  monsters drawn (none with **Monsters** off), a ring a place and one quad over the view for a colour.
 
 ## 1.4.1 (not released)
 

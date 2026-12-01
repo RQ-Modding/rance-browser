@@ -294,6 +294,7 @@ static struct rb3d_model *model_for(struct rb3d_list *l, int *cap, int k, const 
 	m->folder = sjis_n(raw, n);
 	m->entry = -1;
 	m->bg_no = -1;
+	m->bg_filter = -1;
 	m->object = -1;
 	return m;
 }
@@ -443,6 +444,14 @@ bool rb3d_list_read(struct aar_archive *red, const char *game_dir, const struct 
 			int i = rb3d_list_find(out, RB3D_BG, acx_get_string(a, r, 1)->text);
 			if (i >= 0 && out->m[i].bg_no < 0) {
 				out->m[i].bg_no = acx_get_int(a, r, 0);
+				bool ints = true;
+				for (int k = 2; k <= 6; k++)
+					ints = ints && a->column_types[k] == ACX_INT;
+				if (ints) {
+					for (int k = 0; k < 4; k++)
+						out->m[i].bg_color[k] = acx_get_int(a, r, 2 + k);
+					out->m[i].bg_filter = acx_get_int(a, r, 6);
+				}
 				free(out->m[i].label);
 				out->m[i].label = xstrdup(acx_get_string(a, r, 7)->text);
 			}

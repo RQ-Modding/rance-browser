@@ -170,7 +170,14 @@ static struct {
 	unsigned long long seen;   /* a change seen at the last look: read when it is still there */
 	bool file_fight;           /* a file was put in a fight once (the first file opened is) */
 	/* a room's file (T.file.room): how the file is read, and what stands on it */
-	int room_mode;             /* -1 by the file (a room when it is one), 1 as a room, 0 as a model */
+	int room_mode;             /* -1 by the file (a room when it is one), 1 as a room, 0 as a model, 2 as a
+	                              layout, 3 as a fight background */
+	/* a fight background (a file's, or one of the game's shown alone) */
+	bool crowd;                /* a monster on each of its five places */
+	int crowd_model;           /* their model (100001...) */
+	bool game_color;           /* a game background's row's colour over the fight camera's view */
+	struct rb3d_fight_look look;      /* a background file's light, fog and colour, as its line gives them */
+	bool look_light, look_ambient;    /* the line gives its light, its ambient (its fog and colour: look's) */
 	bool figure;               /* Rance's figure at the start, for the room's size */
 	bool shot_top;             /* --shot --room: the room from above, once loaded */
 	/* a game's stock room's cells built by RQ MOD's builder in one of its skins, drawn beside it */
@@ -186,9 +193,11 @@ static struct {
 	char *side_json;           /* the layout's text */
 } T = { .kind = -1, .dirty = true, .sel = -1, .loaded = -1, .entry = -1, .want_entry = -1, .cur = -1, .fight = -1,
         .playing = true, .why_row = -1, .base = DEFAULT_BASE, .beside = true, .fscale = 1, .room_mode = -1,
-        .figure = true, .side_pick = -1, .side_props = true, .side_for = -1 };
+        .figure = true, .side_pick = -1, .side_props = true, .side_for = -1, .crowd = true, .crowd_model = DEFAULT_BASE,
+        .game_color = true };
 
 static int model_index(int model);
+static void base_label(int model, char *out, size_t n);
 
 /* ---- helpers ---- */
 
@@ -241,6 +250,7 @@ static void init(void)
 	T.inited = true;
 	rb3d_draw_default(&T.d, RB3D_CHARA);
 	T.d.cells = T.d.marks = true;   /* a room's, drawn on a room's file */
+	rb3d_fight_look_default(&T.look);
 	T.fight_cam[1] = true;   /* a background is seen from where a fight sees it */
 	T.under = UNDER_SQUARES;
 	if (!G.h.red)
@@ -427,8 +437,8 @@ static void make_file_choices(void)
 	free(T.ch);
 	T.ch = xcalloc(f->nanims + MOMENT_COUNT + 2, sizeof *T.ch);
 	T.nch = 0;
-	if (f->room) {
-		add_choice("None", "none", "", -1, NULL);   /* a room's animations are left out */
+	if (f->room || f->background) {
+		add_choice("None", "none", "", -1, NULL);   /* a room's animations are left out, a background's not played */
 		return;
 	}
 	char head[240], label[sizeof T.ch[0].label];
@@ -662,6 +672,22 @@ static const struct rb3d_entry *base_entry(const struct rb3d_model **bm)
 	return k >= 0 ? e : NULL;
 }
 
+/* A monster's idle as a fight plays it (its entry's motion 0): its MOT in the archive's bytes, or NULL
+ * for none; play gets how it plays. */
+static const char *entry_idle(const struct rb3d_entry *e, const struct rb3d_model *m, struct rb3d_play *play)
+{
+	for (int i = 0; i < e->nmotions; i++) {
+		if (e->motions[i].slot != 0)
+			continue;
+		int j = rb3d_model_mot(m, e->motions[i].data);
+		if (j < 0)
+			return NULL;
+		rb3d_fight_play(&e->motions[i], play);
+		return m->mots_raw[j];
+	}
+	return NULL;
+}
+
 /* The base beside the file's model in the fight, as a fight of three sets its first enemy: at its own
  * size and place, playing its idle as the fight plays it. */
 static void place_beside(void)
@@ -670,22 +696,37 @@ static void place_beside(void)
 	const struct rb3d_entry *be = base_entry(&bm);
 	if (!T.beside || !T.fighting || !be)
 		return;
-	const char *mot = NULL;
 	struct rb3d_play play;
-	for (int i = 0; i < be->nmotions; i++) {
-		if (be->motions[i].slot != 0)
-			continue;
-		int j = rb3d_model_mot(bm, be->motions[i].data);
-		if (j >= 0) {
-			mot = bm->mots_raw[j];
-			rb3d_fight_play(&be->motions[i], &play);
-		}
-		break;
-	}
+	const char *mot = entry_idle(be, bm, &play);
 	float off[3] = { be->x, be->y, be->z };
 	char err[512] = "";
 	if (!rb3d_view_beside(T.v, bm->path, be->scale, off, be->make_shadow, be->shadow_bone_radius, mot, mot ? &play : NULL,
 	                      err, sizeof err))
+		snprintf(T.err, sizeof T.err, "%s", err);
+}
+
+/* On a fight background shown (a file's, or one of the game's alone): the background set as a fight sets
+ * one, a monster on each of its five places when T.crowd says so (T.crowd_model at its own size,
+ * playing its idle as a fight plays it), and a file's places marked. */
+static void place_crowd(void)
+{
+	const struct rb3d_model *m = shown_model();
+	if (!T.v || !T.ok || !m || m->kind != RB3D_BG)
+		return;
+	rb3d_view_set_places(T.v, T.loaded == SEL_FILE && T.file.background ? T.file.place_floor : NULL);
+	const struct rb3d_entry *e = T.crowd ? rb3d_list_entry(&T.l, T.crowd_model) : NULL;
+	int k = e ? model_index(T.crowd_model) : -1;
+	char err[512] = "";
+	if (k < 0) {
+		rb3d_view_crowd(T.v, NULL, 1, NULL, false, 0, NULL, NULL, err, sizeof err);
+		return;
+	}
+	const struct rb3d_model *bm = &T.l.m[k];
+	struct rb3d_play play;
+	const char *mot = entry_idle(e, bm, &play);
+	float off[3] = { e->x, e->y, e->z };
+	if (!rb3d_view_crowd(T.v, bm->path, e->scale, off, e->make_shadow, e->shadow_bone_radius, mot, mot ? &play : NULL,
+	                     err, sizeof err))
 		snprintf(T.err, sizeof T.err, "%s", err);
 }
 
@@ -832,7 +873,7 @@ static void load_file(bool again, const struct choice *cur, float frame, bool pl
 		return;
 	}
 	/* the view builds the model from the file, as RQ MOD's engine builds a mod's */
-	const char *at = T.file.room ? MOD_ROOM_PATH : MOD_MODEL_PATH;
+	const char *at = T.file.background ? MOD_BG_PATH : T.file.room ? MOD_ROOM_PATH : MOD_MODEL_PATH;
 	rb3d_set_mod_model(at, T.file.glb);
 	bool loaded = rb3d_view_load(T.v, at, T.err, sizeof T.err);
 	mod_model_free(&T.old);   /* the view holds nothing of the file read before now */
@@ -841,6 +882,7 @@ static void load_file(bool again, const struct choice *cur, float frame, bool pl
 	T.ok = true;
 	rb3d_view_info(T.v, &T.info);
 	place_room();
+	place_crowd();
 	if (T.fight >= 0)
 		apply_fight();
 	char fight_err[512];
@@ -898,6 +940,7 @@ static void load(void)
 		return;
 	T.ok = true;
 	rb3d_view_info(T.v, &T.info);
+	place_crowd();
 	if (T.fight >= 0)
 		apply_fight();
 	char fight_err[512];
@@ -927,6 +970,7 @@ static void reload(void)
 		return;
 	T.ok = true;
 	rb3d_view_info(T.v, &T.info);
+	place_crowd();
 	if (T.fight >= 0)
 		apply_fight();
 	char fight_err[512];
@@ -962,9 +1006,41 @@ static void draw_params(struct rb3d_draw *d)
 	d->back = T.under == UNDER_WHITE ? RB3D_BACK_WHITE : T.under == UNDER_BLACK ? RB3D_BACK_BLACK : RB3D_BACK_ALPHA;
 }
 
+/* The look a fight on the background shown lays over it: a background file's light, fog and colour (the
+ * colour by the fight's camera alone, as the game lays it over the fight's view); a game background's
+ * row's colour by the fight's camera, shown alone or under a monster. */
+static void view_look(const struct rb3d_draw *d)
+{
+	struct rb3d_fight_look look, def;
+	const struct rb3d_model *m = shown_model();
+	rb3d_fight_look_default(&def);
+	if (T.loaded == SEL_FILE && T.file.background) {
+		look = T.look;
+		look.lit = T.look_light || T.look_ambient;
+		bool no_way = fabsf(look.dir[0]) + fabsf(look.dir[1]) + fabsf(look.dir[2]) < 1e-6f;
+		if (!T.look_light || no_way) {
+			memcpy(look.dir, def.dir, sizeof look.dir);
+			if (!T.look_light)
+				memcpy(look.sun, def.sun, sizeof look.sun);
+		}
+		if (!T.look_ambient)
+			memcpy(look.ambient, def.ambient, sizeof look.ambient);
+		if (look.fog && look.fog_far <= look.fog_near)
+			look.fog = false;
+		if (!d->fight_camera)
+			look.color_mode = RB3D_COLOR_NONE;
+		rb3d_view_fight_look(T.v, &look);
+		return;
+	}
+	const struct rb3d_model *bg = m && m->kind == RB3D_BG ? m : T.fighting && T.fight >= 0 ? &T.l.m[T.fight] : NULL;
+	bool on = bg && d->fight_camera && T.game_color && rb3d_fight_look_of(bg, &look);
+	rb3d_view_fight_look(T.v, on ? &look : NULL);
+}
+
 /* Draws the frame; false (the model dropped, err saying why) when the drawing failed. */
 static bool draw(const struct rb3d_draw *d)
 {
+	view_look(d);
 	char err[512] = "";
 	if (rb3d_view_draw(T.v, (uint64_t)T.clock, d, err, sizeof err)) {
 		T.frame = rb3d_view_frame(T.v);
@@ -1357,6 +1433,23 @@ static void motion_controls(void)
 	}
 }
 
+/* "Its colour": a game background's row's colour over the fight camera's view, on or off. */
+static void color_check(const struct rb3d_fight_look *look)
+{
+	igSameLine(0, S(12));
+	igCheckbox("Its colour", &T.game_color);
+	if (igIsItemHovered(0)) {
+		if (look->color_mode == RB3D_COLOR_NORMAL)
+			igSetTooltip("The colour the game's table of fight backgrounds lays over the fight's view on it, by the fight\n"
+			             "camera: %d, %d, %d over it at %d of 255", look->color[0], look->color[1], look->color[2],
+			             look->alpha);
+		else
+			igSetTooltip("The colour the game's table of fight backgrounds lays over the fight's view on it, by the fight\n"
+			             "camera: %d, %d, %d %s", look->color[0], look->color[1], look->color[2],
+			             look->color_mode == RB3D_COLOR_ADD ? "added" : "multiplied");
+	}
+}
+
 static void view_controls(void)
 {
 	const struct rb3d_model *m = shown_model();
@@ -1456,6 +1549,9 @@ static void view_controls(void)
 			igCheckbox("Fight camera", &T.fight_cam[0]);
 			if (igIsItemHovered(0))
 				igSetTooltip("The game's fight camera, its 40 degrees across the fight's view of 1024 by 378");
+			struct rb3d_fight_look look;
+			if (T.fight >= 0 && rb3d_fight_look_of(&T.l.m[T.fight], &look))
+				color_check(&look);
 			if (T.loaded == SEL_FILE && base_entry(NULL)) {
 				igSameLine(0, S(12));
 				if (igCheckbox("Its base beside it", &T.beside)) {
@@ -1474,6 +1570,47 @@ static void view_controls(void)
 		igCheckbox("Fight camera", &T.fight_cam[1]);
 		if (igIsItemHovered(0))
 			igSetTooltip("The game's fight camera, its 40 degrees across the fight's view of 1024 by 378");
+		struct rb3d_fight_look look;
+		if (T.loaded != SEL_FILE && rb3d_fight_look_of(m, &look))
+			color_check(&look);
+		if (T.loaded == SEL_FILE && T.file.background) {
+			igSameLine(0, S(12));
+			igCheckbox("Places", &T.d.places);
+			if (igIsItemHovered(0))
+				igSetTooltip("The monsters' five places: a ring on each at 0 m, green with a floor under it, red\n"
+				             "where a monster would stand on air");
+		}
+		if (igCheckbox("Monsters", &T.crowd))
+			place_crowd();
+		if (igIsItemHovered(0))
+			igSetTooltip("A monster on each of the fight's five places, as a fight of five sets them: at its own\n"
+			             "size, turned as its place turns it, playing its idle");
+		if (T.crowd) {
+			char prev[400];
+			base_label(T.crowd_model, prev, sizeof prev);
+			igSameLine(0, S(6));
+			igSetNextItemWidth(S(260));
+			if (igBeginCombo("##crowd", prev, ImGuiComboFlags_HeightLarge)) {
+				for (int no = 1; no < T.l.ne; no++) {
+					const struct rb3d_entry *e = &T.l.e[no];
+					if (!e->poly || model_index(100000 + no) < 0)
+						continue;
+					char lab[400];
+					base_label(100000 + no, lab, sizeof lab);
+					igPushID_Int(no);
+					if (igSelectable_Bool(lab, 100000 + no == T.crowd_model, 0, v2(0, 0))) {
+						T.crowd_model = 100000 + no;
+						place_crowd();
+					}
+					igPopID();
+				}
+				igEndCombo();
+			}
+			if (igIsItemHovered(0))
+				igSetTooltip("The game monster on the five places");
+			igSameLine(0, S(12));
+			igCheckbox("Shadow", &T.d.shadow);
+		}
 	}
 	if (igSmallButton("Reset the camera")) {
 		T.d.map_camera = false;
@@ -2242,15 +2379,15 @@ static void file_model(void)
 {
 	static char label[700], none[1] = "";
 	memset(&T.fm, 0, sizeof T.fm);
-	T.fm.kind = T.file.room ? RB3D_MAP : RB3D_CHARA;
+	T.fm.kind = T.file.background ? RB3D_BG : T.file.room ? RB3D_MAP : RB3D_CHARA;
 	T.fm.folder = T.file.stem;
 	T.fm.raw_folder = T.file.stem;
-	T.fm.path = T.file.room ? MOD_ROOM_PATH : MOD_MODEL_PATH;
-	snprintf(label, sizeof label, "a %s of a mod's own, from %s", T.file.layout ? "room built from a layout" :
-	         T.file.room ? "room" : "model", T.file.name);
+	T.fm.path = T.file.background ? MOD_BG_PATH : T.file.room ? MOD_ROOM_PATH : MOD_MODEL_PATH;
+	snprintf(label, sizeof label, "a %s of a mod's own, from %s", T.file.background ? "fight background" :
+	         T.file.layout ? "room built from a layout" : T.file.room ? "room" : "model", T.file.name);
 	T.fm.label = label;
 	T.fm.en = none;
-	T.fm.entry = T.fm.bg_no = T.fm.object = -1;
+	T.fm.entry = T.fm.bg_no = T.fm.object = T.fm.bg_filter = -1;
 	T.fm.mots = T.file.anim_names;
 	T.fm.mots_raw = T.file.anim_mots;
 	T.fm.nmots = T.file.nanims;
@@ -2287,7 +2424,8 @@ static bool open_file_as(const char *path, int mode, char *why, size_t n)
 	if (!mod_model_open_auto(path, mode, &m, why, n))
 		return false;
 	T.room_mode = mode;
-	bool again = T.file.path && !strcmp(T.file.path, m.path) && T.file.room == m.room;
+	bool again = T.file.path && !strcmp(T.file.path, m.path) && T.file.room == m.room &&
+	             T.file.background == m.background;
 	/* the view may still hold what it built from the file open: freed once it has loaded another */
 	mod_model_free(&T.old);
 	T.old = T.file;
@@ -2301,7 +2439,7 @@ static bool open_file_as(const char *path, int mode, char *why, size_t n)
 	bool shown = T.sel == SEL_FILE && T.loaded == SEL_FILE;
 	T.sel = SEL_FILE;
 	T.loaded = again && shown ? SEL_AGAIN : SEL_NEW;
-	if (!T.file_fight && !T.shot && !T.file.room) {
+	if (!T.file_fight && !T.shot && !T.file.room && !T.file.background) {
 		/* the first file opened stands in a fight beside its base, seen as a fight sees it */
 		T.file_fight = true;
 		int bg = rb3d_list_find(&T.l, RB3D_BG, DEFAULT_FIGHT);
@@ -2521,6 +2659,17 @@ static void room_toggle(void)
 		if (f->layout)
 			return;
 	}
+	bool bg = f->background;
+	if (igCheckbox("Read it as a fight background", &bg)) {
+		T.room_mode = bg ? 3 : 0;
+		reread_file(false);
+	}
+	if (igIsItemHovered(0))
+		igSetTooltip("As rq.battle.background reads its file: drawn by the fight's camera with a monster on each of\n"
+		             "its five places, checked for what the camera sees and a floor under each place. A file is read\n"
+		             "as a fight background by itself when it is in a folder named backgrounds.");
+	if (f->background)
+		return;
 	bool room = f->room;
 	if (igCheckbox("Read it as a room", &room)) {
 		T.room_mode = room ? 1 : 0;
@@ -2818,12 +2967,132 @@ static void right_room(void)
 	}
 }
 
+/* Three numbers dragged, each from lo to hi. */
+static bool drag3(const char *label, const char *id, float *v, float lo, float hi, float speed)
+{
+	igTextDisabled("%s", label);
+	igSameLine(S(100), -1);
+	igSetNextItemWidth(-1);
+	return igDragFloat3(id, v, speed, lo, hi, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+}
+
+/* A background file's light, fog and colour, as its Lua line gives them. */
+static void look_controls(void)
+{
+	struct rb3d_fight_look *l = &T.look;
+	igCheckbox("Light", &T.look_light);
+	if (igIsItemHovered(0))
+		igSetTooltip("rq.battle.background's light: the sun of a fight on it. Rance Quest draws its own fights unlit;\n"
+		             "with a light or an ambient, RQ MOD lights the monsters and the background's lit materials\n"
+		             "(Blender's Principled BSDF), half-Lambert. An unlit material takes none of it.");
+	if (T.look_light) {
+		drag3("Its way", "##dir", l->dir, -100, 100, 0.01f);
+		if (igIsItemHovered(0))
+			igSetTooltip("x to the view's right, y up, z away from the camera: the game's own is -0.7, -1.3, 0.8");
+		if (fabsf(l->dir[0]) + fabsf(l->dir[1]) + fabsf(l->dir[2]) < 1e-6f)
+			red_text("The way must not be 0, 0, 0: RQ MOD refuses it.");
+		drag3("Its colour", "##sun", l->sun, 0, 4, 0.01f);
+	}
+	igCheckbox("Ambient", &T.look_ambient);
+	if (igIsItemHovered(0))
+		igSetTooltip("rq.battle.background's ambient: the light on a side turned away from the sun (the game's 0.4)");
+	if (T.look_ambient)
+		drag3("Its colour", "##ambient", l->ambient, 0, 4, 0.01f);
+	igCheckbox("Fog", &l->fog);
+	if (igIsItemHovered(0))
+		igSetTooltip("rq.battle.background's fog: linear, nothing at near and all its colour at far, by the distance\n"
+		             "from the fight's camera (its view ends at 50 m)");
+	if (l->fog) {
+		igTextDisabled("Near, far");
+		igSameLine(S(100), -1);
+		igSetNextItemWidth(-1);
+		float nf[2] = { l->fog_near, l->fog_far };
+		if (igDragFloat2("##fog", nf, 0.1f, 0, 1000, "%.1f m", ImGuiSliderFlags_AlwaysClamp)) {
+			l->fog_near = nf[0];
+			l->fog_far = nf[1];
+		}
+		if (l->fog_far <= l->fog_near)
+			red_text("Far must be above near: RQ MOD refuses it.");
+		igTextDisabled("Its colour");
+		igSameLine(S(100), -1);
+		igSetNextItemWidth(-1);
+		igColorEdit3("##fogcolor", l->fog_color, 0);
+	}
+	static const char *const modes[] = { "No colour over the view", "A colour multiplied", "A colour added",
+	                                     "A colour over it (normal)" };
+	igSetNextItemWidth(-1);
+	if (igBeginCombo("##color", modes[l->color_mode], 0)) {
+		for (int i = 0; i < 4; i++)
+			if (igSelectable_Bool(modes[i], l->color_mode == i, 0, v2(0, 0))) {
+				l->color_mode = i;
+				if (i == RB3D_COLOR_NORMAL && !l->alpha)
+					l->alpha = 128;
+			}
+		igEndCombo();
+	}
+	if (igIsItemHovered(0))
+		igSetTooltip("rq.battle.background's color: one colour laid over the fight's 3D view, as the game lays its\n"
+		             "castle's (multiplied 180, 200, 230) and its underwater's (added 0, 20, 35); drawn by the fight\n"
+		             "camera");
+	if (l->color_mode != RB3D_COLOR_NONE) {
+		igTextDisabled("Red, green, blue");
+		igSameLine(S(100), -1);
+		igSetNextItemWidth(-1);
+		igDragInt3("##rgb", l->color, 1, 0, 255, "%d", ImGuiSliderFlags_AlwaysClamp);
+		if (l->color_mode == RB3D_COLOR_NORMAL) {
+			igTextDisabled("Alpha");
+			igSameLine(S(100), -1);
+			igSetNextItemWidth(-1);
+			igDragInt("##alpha", &l->alpha, 1, 0, 255, "%d", ImGuiSliderFlags_AlwaysClamp);
+		}
+	}
+}
+
+static void right_background(void)
+{
+	static const char *const where[5] = { "Front left", "Back left", "Middle", "Back right", "Front right" };
+	const struct mod_model *f = &T.file;
+	igSeparatorText("The fight background");
+	fact("Meshes", "%d, with %d %s and %d %s", f->meshes, f->triangles, plural(f->triangles, "triangle", "triangles"),
+	     f->materials, plural(f->materials, "material", "materials"));
+	fact("Pictures", "%d", f->pictures);
+	fact("Its box", "%.2f across, %.2f up, %.2f deep (metres)", f->size[0], f->size[1], f->size[2]);
+	if (f->bones || f->nanims)
+		fact("Bones", "%d, %d %s: not played (a background is drawn still)", f->bones, f->nanims,
+		     plural(f->nanims, "animation", "animations"));
+	igSeparatorText("The monsters' places");
+	for (int i = 0; i < 5; i++) {
+		if (f->place_floor[i])
+			fact(where[i], "on the floor");
+		else {
+			igTextDisabled("%s", where[i]);
+			igSameLine(S(100), -1);
+			red_text("no floor within 0.5 m of 0 m: a monster there stands on air");
+		}
+	}
+	dim("The camera stands 3.4 m south of the middle place (Blender's -Y), 0.7 m up, looking north; the "
+	    "back places 1 m north of the front ones.");
+	igSeparatorText("Its light, fog and colour");
+	look_controls();
+	if (G.rq) {
+		igSeparatorText("From a mod");
+		dim("The file in the mod's backgrounds folder, as a fight background of the mod's own:");
+		char line[2400];
+		mod_model_background_line(f, &T.look, T.look_light, T.look_ambient, line, sizeof line);
+		ui_lua_line("file-background", line);
+		dim("A fight on it (rq.battle.start's background; a quest map's, floor's or area's too):");
+		mod_model_fight_line(f, line, sizeof line);
+		ui_lua_line("file-fight", line);
+	}
+}
+
 static void right_file(void)
 {
 	const struct mod_model *f = &T.file;
 	igSeparatorText(f->name);
 	fact("Kind", f->skin ? "A skin of a mod's own (a skin file), drawn in a room of samples by RQ MOD's builder"
 	             : f->layout ? "A room of a mod's own, a layout of cells (built by RQ MOD's builder)"
+	             : f->background ? "A fight background of a mod's own (glTF)"
 	             : f->room ? "A room of a mod's own (glTF)" : "A model of a mod's own (glTF)");
 	fact("File", "%s", f->path);
 	fact("Size", "%.1f KB", f->bytes / 1024.0);
@@ -2839,6 +3108,11 @@ static void right_file(void)
 	}
 	if (!f->glb) {
 		dim("Fix it and save the file again: the tab reads it again by itself.");
+		file_buttons();
+		return;
+	}
+	if (f->background) {
+		right_background();
 		file_buttons();
 		return;
 	}
@@ -3108,8 +3382,12 @@ static void file_row(void)
 	char sub[200];
 	int notes = T.file.nproblems - T.file.nerrors;
 	if (T.file.nerrors)
-		snprintf(sub, sizeof sub, "RQ MOD refuses it%s: %d %s", T.file.layout ? " as a layout" : T.file.room ? " as a room" : "",
-		         T.file.nerrors, plural(T.file.nerrors, "error", "errors"));
+		snprintf(sub, sizeof sub, "RQ MOD refuses it%s: %d %s", T.file.layout ? " as a layout" : T.file.room ? " as a room"
+		         : T.file.background ? " as a fight background" : "", T.file.nerrors, plural(T.file.nerrors, "error", "errors"));
+	else if (T.file.background && notes)
+		snprintf(sub, sizeof sub, "A mod's fight background · %d %s", notes, plural(notes, "note", "notes"));
+	else if (T.file.background)
+		snprintf(sub, sizeof sub, "A mod's fight background");
 	else if (T.file.layout)
 		snprintf(sub, sizeof sub, "A mod's room, a layout · %d floor %s%s", T.file.floor, plural(T.file.floor, "cell", "cells"),
 		         notes ? " · notes" : "");
@@ -3291,6 +3569,119 @@ bool tab3d_select_name(const char *name)
 	return true;
 }
 
+/* Up to max numbers from "a,b,c"; how many, or -1 when one does not read. */
+static int numbers(const char *s, double *out, int max)
+{
+	int k = 0;
+	while (s && *s) {
+		char *end;
+		double v = strtod(s, &end);
+		if (end == s || k == max || !isfinite(v))
+			return -1;
+		out[k++] = v;
+		s = end;
+		if (*s == ',')
+			s++;
+		else if (*s)
+			return -1;
+	}
+	return k;
+}
+
+static bool within(const double *v, int k, double lo, double hi)
+{
+	for (int i = 0; i < k; i++)
+		if (v[i] < lo || v[i] > hi)
+			return false;
+	return true;
+}
+
+/* --light, --ambient, --fog and --color into the background file's look, by the call's own rules. */
+static bool shot_look(const struct shot3d *s, char *err, size_t n)
+{
+	double v[6];
+	int k;
+	if (s->light) {
+		k = numbers(s->light, v, 6);
+		if ((k != 3 && k != 6) || !within(v, 3, -100, 100) || (k == 6 && !within(v + 3, 3, 0, 4)) ||
+		    fabs(v[0]) + fabs(v[1]) + fabs(v[2]) == 0) {
+			snprintf(err, n, "--light X,Y,Z[,R,G,B]: the way, each -100 to 100 and not all 0, then its colour, each 0 to 4");
+			return false;
+		}
+		for (int i = 0; i < 3; i++)
+			T.look.dir[i] = (float)v[i];
+		for (int i = 0; i < 3 && k == 6; i++)
+			T.look.sun[i] = (float)v[3 + i];
+		T.look_light = true;
+	}
+	if (s->ambient) {
+		if (numbers(s->ambient, v, 3) != 3 || !within(v, 3, 0, 4)) {
+			snprintf(err, n, "--ambient R,G,B: each 0 to 4");
+			return false;
+		}
+		for (int i = 0; i < 3; i++)
+			T.look.ambient[i] = (float)v[i];
+		T.look_ambient = true;
+	}
+	if (s->fog) {
+		if (numbers(s->fog, v, 5) != 5 || !within(v, 2, 0, 1000) || v[1] <= v[0] || !within(v + 2, 3, 0, 1)) {
+			snprintf(err, n, "--fog NEAR,FAR,R,G,B: near 0 to 1000 m, far above it and at most 1000, its colour each 0 to 1");
+			return false;
+		}
+		T.look.fog = true;
+		T.look.fog_near = (float)v[0];
+		T.look.fog_far = (float)v[1];
+		for (int i = 0; i < 3; i++)
+			T.look.fog_color[i] = (float)v[2 + i];
+	}
+	if (s->color) {
+		/* R,G,B[,MODE[,ALPHA]] */
+		char buf[200];
+		snprintf(buf, sizeof buf, "%s", s->color);
+		char *part[5];
+		int np = 0;
+		for (char *p = buf; np < 5;) {
+			part[np++] = p;
+			char *c = strchr(p, ',');
+			if (!c)
+				break;
+			*c = 0;
+			p = c + 1;
+		}
+		int mode = RB3D_COLOR_MULTIPLY, rgb[3], alpha = -1;
+		bool ok = np >= 3;
+		for (int i = 0; i < 3 && ok; i++) {
+			char *end;
+			long x = strtol(part[i], &end, 10);
+			ok = end != part[i] && !*end && x >= 0 && x <= 255;
+			rgb[i] = (int)x;
+		}
+		if (ok && np >= 4) {
+			mode = !strcmp(part[3], "multiply") ? RB3D_COLOR_MULTIPLY : !strcmp(part[3], "add") ? RB3D_COLOR_ADD
+			     : !strcmp(part[3], "normal") ? RB3D_COLOR_NORMAL : -1;
+			ok = mode >= 0;
+		}
+		if (ok && np == 5) {
+			char *end;
+			long x = strtol(part[4], &end, 10);
+			ok = end != part[4] && !*end && x >= 0 && x <= 255;
+			alpha = (int)x;
+		}
+		if (ok)
+			ok = (mode == RB3D_COLOR_NORMAL) == (alpha >= 0);
+		if (!ok) {
+			snprintf(err, n, "--color R,G,B[,MODE[,ALPHA]]: each 0 to 255, MODE multiply, add or normal, and ALPHA "
+			         "(0 to 255) with normal alone");
+			return false;
+		}
+		T.look.color_mode = mode;
+		for (int i = 0; i < 3; i++)
+			T.look.color[i] = rgb[i];
+		T.look.alpha = alpha >= 0 ? alpha : 0;
+	}
+	return true;
+}
+
 bool tab3d_shot(const struct shot3d *s, char *err, size_t n)
 {
 	init();
@@ -3320,6 +3711,26 @@ bool tab3d_shot(const struct shot3d *s, char *err, size_t n)
 	T.fight_cam[0] = s->fight_camera;
 	T.d.walk = s->walk;
 	T.d.skeleton = s->bones;
+	T.d.places = !s->no_places;
+	if (s->monster) {
+		if (m->kind != RB3D_BG) {
+			snprintf(err, n, "--monster takes a fight background (--model FILE --background, or one of the game's)");
+			return false;
+		}
+		if (s->monster > 0 && (s->monster <= 100000 || model_index(s->monster) < 0)) {
+			snprintf(err, n, "--monster %d: %s has no monster's model numbered so (100001...)", s->monster, G.title);
+			return false;
+		}
+		T.crowd = s->monster > 0;
+		if (s->monster > 0)
+			T.crowd_model = s->monster;
+	}
+	if ((s->light || s->ambient || s->fog || s->color) && !(file && T.file.background)) {
+		snprintf(err, n, "--light, --ambient, --fog and --color take a fight background's file (--model FILE --background)");
+		return false;
+	}
+	if (!shot_look(s, err, n))
+		return false;
 	if ((s->room || s->map_camera) && !(file && T.file.room)) {
 		snprintf(err, n, "--room and --map-camera take a room's file (--model FILE)");
 		return false;
@@ -3410,11 +3821,12 @@ bool tab3d_file_shot(const char *path, int base, float scale, int room, char *er
 	init();
 	T.shot = true;
 	T.prefs = true;   /* the settings file's choices do not change a shot */
-	int mode = room == 2 ? 2 : room == 1 ? (mod_model_is_layout(path) ? 2 : 1) : -1;
+	int mode = room == 3 ? 3 : room == 2 ? 2 : room == 1 ? (mod_model_is_layout(path) ? 2 : 1) : -1;
 	if (!open_file_as(path, mode, err, n))
 		return false;
-	if (T.file.room && (base || scale > 0)) {
-		snprintf(err, n, "--base and --model-scale are a monster's model's: %s is read as a room", T.file.name);
+	if ((T.file.room || T.file.background) && (base || scale > 0)) {
+		snprintf(err, n, "--base and --model-scale are a monster's model's: %s is read as a %s", T.file.name,
+		         T.file.background ? "fight background" : "room");
 		return false;
 	}
 	if (!T.file.glb) {

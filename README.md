@@ -167,6 +167,18 @@ own models' meshes), and its picture with each square the room is drawn with out
 naming what each square draws (`floors.moss`, `walls.middle`, `top`), then the `"skin"` line a layout
 names it by.
 
+A fight background of a mod's own (RQ MOD's `rq.battle.background`) opens the same way: a file in a
+folder named `backgrounds`, or any with **Read it as a fight background**. It is drawn as a fight
+sees it, by the fight's camera in the fight's view of 1024 by 378, with a monster on each of the
+five places (**Monsters**: the Cockroach, or one picked from the list beside it) and a ring on each
+place (**Places**): green where a floor lies under it, red where a monster would stand on air. On
+the right, what RQ MOD says of the file (refused when the camera sees none of it; notes for a place
+with no floor, for triangles past the view's end at 50 m, for bones and animations, which a
+background does not play), its places, then its light, ambient, fog and colour, drawn as RQ MOD
+draws them in a fight, and the `rq.battle.background` line with them. The game's own backgrounds
+seen by the fight camera have their row's colour laid over the view, as the game lays it (**Its
+colour**), and the five monsters too.
+
 A game room that is one of the stock rooms RQ MOD's skins are measured on (`mapE_news01` and the
 Castle's nine others, each tileset's ten) has **In RQ MOD's skins** on the right: **Beside it, built
 by RQ MOD** reads its cells as a layout (its floor cells from its walk mesh, each cell's floor tile,
@@ -184,13 +196,15 @@ game has Rance Quest's 3D files.
 ```
 rance-browser [--game DIR] [--scale F] [FILE.aff|FILE.swf|FILE.glb|FILE.gltf]
 rance-browser --check [--game DIR] [--out FILE]
-rance-browser --check-model FILE [--game DIR] [--animations-for MODEL | --room | --layout]
+rance-browser --check-model FILE [--game DIR] [--animations-for MODEL | --room | --layout | --background]
               [--export-room OUT.glb] [--out FILE.json]
 rance-browser --shot TAB FILE.png [--game DIR] [--select N|NAME] [--grid] [--frame N] [--file PATH]
               [--motion NAME] [--fight BG] [--fight-camera] [--walk] [--bones] [--size WxH] [--scale F]
               [--texture NAME=FILE.png[,...]]... [--colors NAME=H[,S[,L]]]... [--view-only]
               [--model FILE [--base N|none] [--model-scale F] [--room | --layout] [--map-camera]]
               [--skin NAME|own]
+              [--model FILE --background] [--monster N|none] [--light X,Y,Z[,R,G,B]] [--ambient R,G,B]
+              [--fog NEAR,FAR,R,G,B] [--color R,G,B[,MODE[,ALPHA]]] [--no-places]
 rance-browser --layout-of OUT.json --select NAME [--skin NAME] [--no-props] [--game DIR]
 rance-browser --layout-of DIR --all [--skin NAME] [--no-props] [--game DIR]
 rance-browser --export OUT.glb --select NAME [--game DIR] [--texture NAME=FILE.png[,...]]...
@@ -231,7 +245,11 @@ rance-browser --recolor FILE.png OUT.rgba HUE[,SATURATION[,LIGHTNESS]]
   drawn from above (exit 3 when they differ). A layout on a skin file is read from its mod's folder
   (the folder above it with a `mod.json`); a skin file itself is read "as a skin file" (`skin` in
   the JSON: its base, picture and grid, floor tiles, props and the squares the room is drawn with)
-  and drawn in its room of samples, the exit code 3 when RQ MOD refuses it.
+  and drawn in its room of samples, the exit code 3 when RQ MOD refuses it. With `--background` the
+  file is read as a fight background, as RQ MOD reads one for `rq.battle.background`: each of the
+  monsters' five places with a floor under it or not, the notes and the Lua line (`background` in the
+  JSON); with the game found, it is drawn by the fight's camera, then with the Cockroach on each
+  place. The exit code is 3 when RQ MOD would refuse it (when every point lies behind the camera).
 - `--shot` draws one tab without a window and saves it: `cgs`, `flash`, `music`, `sounds`, `voices`,
   `3d`, `textures`, `pictures`, `dungeons` or `names`. In the Flash tab, `--select` also takes a file's name,
   `--frame` the frame to draw (from 1) and `--file` a file from disk. In the 3D tab, `--select` takes
@@ -253,7 +271,13 @@ rance-browser --recolor FILE.png OUT.rgba HUE[,SATURATION[,LIGHTNESS]]
   its start: `--room` from above, north at the top, `--map-camera` by the game's camera on a quest's
   map; a layout (a `.json`, or any with `--layout`) is built and drawn so. `--skin NAME` with a stock
   room of RQ MOD's skins draws its cells built in the skin NAME beside it (`own`: its own skin), and
-  `--view-only` then saves the two frames side by side.
+  `--view-only` then saves the two frames side by side. A fight background's file (one in a folder
+  named `backgrounds`, or any with `--background`) is drawn by the fight's camera with a monster on
+  each place and the places' rings: `--monster N` puts that monster's model on them (`none`: none;
+  also with one of the game's backgrounds, `--select bgA_00_douk`), `--no-places` leaves the rings
+  out, and `--light X,Y,Z[,R,G,B]`, `--ambient R,G,B`, `--fog NEAR,FAR,R,G,B` and `--color
+  R,G,B[,MODE[,ALPHA]]` give its look as its Lua line does (`MODE` `multiply`, `add` or `normal`,
+  `ALPHA` with `normal`).
 - `--layout-of OUT.json --select NAME` writes a stock room of RQ MOD's skins (`mapE_news01`) as a
   layout of cells, as the 3D tab's **Save the layout** does: its floor cells, each cell's floor tile,
   its props and a start on the floor cell nearest the middle, in its own skin or the one `--skin`

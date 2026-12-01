@@ -90,6 +90,24 @@
 /* rq.dungeon.room(def): a room of a mod's own built from a layout of cells (a JSON file in the mod's
  * folder) in one of RQ MOD's skins, for its quests' maps */
 #define LUA_DUNGEON_LAYOUT  "rq.dungeon.room({ id = \"mymod:%s\", layout = \"rooms/%s\" })"
+/* rq.battle.background(def): a fight background of a mod's own from its glTF file in the mod's folder
+ * (the keys after file: LUA_BG_LIGHT, LUA_BG_AMBIENT, LUA_BG_FOG, LUA_BG_COLOR) */
+#define LUA_BATTLE_BACKGROUND "rq.battle.background({ id = \"mymod:%s\", file = \"backgrounds/%s\"%s })"
+/* rq.BackgroundDef: the sun that lights a fight on it (light: rq.BackgroundLight) */
+#define LUA_BG_LIGHT        ", light = { dir = { %s, %s, %s }, color = { %s, %s, %s } }"
+/* rq.BackgroundDef: the light on a side turned away from the sun */
+#define LUA_BG_AMBIENT      ", ambient = { %s, %s, %s }"
+/* rq.BackgroundDef: fog over the fight's 3D (fog: rq.BackgroundFog) */
+#define LUA_BG_FOG          ", fog = { near = %s, far = %s, color = { %s, %s, %s } }"
+/* rq.BackgroundDef: a colour laid over the fight's 3D view, multiplied unless a mode follows
+ * (LUA_BG_MODE) */
+#define LUA_BG_COLOR        ", color = { %d, %d, %d%s }"
+/* rq.BackgroundColor: how the colour is laid, "add" or "normal" with its alpha (LUA_BG_ALPHA) */
+#define LUA_BG_MODE         ", mode = \"%s\"%s"
+/* rq.BackgroundColor: how much a colour laid at "normal" covers */
+#define LUA_BG_ALPHA        ", alpha = %d"
+/* rq.battle.start(opts): a fight of the game's on a mod's background, by its id */
+#define LUA_BATTLE_ON_BG    "rq.battle.start({ enemies = { 0, rq.ids.monster.COCKROACH, 0 }, background = \"mymod:%s\" })"
 /* rq.RoomDef: the cell the party starts on, where the file has no empty named start (start:
  * rq.RoomStart) */
 #define LUA_ROOM_START      ", start = { x = %d, z = %d, facing = \"%c\" }"

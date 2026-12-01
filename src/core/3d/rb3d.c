@@ -618,6 +618,15 @@ struct rb3d_view {
 	float *room_height;
 	struct rq_glb_marks room_marks;   /* its spots and wide spots the view's own copies */
 	int figure;               /* a game model standing on the room (rb3d_view_figure), or -1 */
+	/* a fight (rb3d_view_crowd, rb3d_view_fight_look, rb3d_view_set_places) */
+	int crowd[RB3D_PLACES];   /* the monsters on the five places, or -1 */
+	bool has_look;
+	struct rb3d_fight_look look;
+	int light;                /* the look's sun, a directional light, or -1 */
+	vec3 ambient0;            /* the plugin's own ambient and fog, put back when the look goes */
+	int fog_mode0, fog_type0;
+	bool has_places;
+	bool place_floor[RB3D_PLACES];
 };
 
 static struct RE_instance *instance_at(const struct rb3d_view *v, int i)
@@ -660,6 +669,9 @@ static void view_new_fn(void *arg)
 	v->plugin->light_map_mode = 1;
 	v->plugin->shadow_bias = 0.01f;
 	glm_vec3_copy((vec3){ 0.f, -1.f, 0.f }, v->plugin->shadow_map_light_dir);
+	glm_vec3_copy(v->plugin->global_ambient, v->ambient0);
+	v->fog_mode0 = v->plugin->fog_mode;
+	v->fog_type0 = v->plugin->fog_type;
 	view_ticks = 0;
 	sprite_init_color(&sprites[v->sprite], a->w, a->h, 0, 0, 0, 255);
 	RE_plugin_bind(v->plugin, v->sprite);
@@ -682,7 +694,9 @@ struct rb3d_view *rb3d_view_new(const char *red_path_in, int w, int h, char *err
 	}
 	struct rb3d_view *v = xcalloc(1, sizeof *v);
 	v->sprite = sp;
-	v->inst = v->bg = v->beside = v->figure = -1;
+	v->inst = v->bg = v->beside = v->figure = v->light = -1;
+	for (int i = 0; i < RB3D_PLACES; i++)
+		v->crowd[i] = -1;
 	v->play_state = RE_MOTION_STATE_LOOP;
 	sprite_taken[sp] = true;
 	memset(&sprites[sp], 0, sizeof sprites[sp]);
@@ -805,6 +819,23 @@ static void drop_beside(struct rb3d_view *v)
 	if (v->beside >= 0)
 		RE_release_instance(v->plugin, v->beside);
 	v->beside = -1;
+}
+
+static void drop_crowd(struct rb3d_view *v)
+{
+	for (int i = 0; i < RB3D_PLACES; i++) {
+		if (v->crowd[i] >= 0)
+			RE_release_instance(v->plugin, v->crowd[i]);
+		v->crowd[i] = -1;
+	}
+}
+
+static bool has_crowd(const struct rb3d_view *v)
+{
+	for (int i = 0; i < RB3D_PLACES; i++)
+		if (v->crowd[i] >= 0)
+			return true;
+	return false;
 }
 
 static void drop_figure(struct rb3d_view *v)
@@ -1049,8 +1080,10 @@ bool rb3d_view_load(struct rb3d_view *v, const char *path, char *err, size_t n)
 	 * figure on a room go too */
 	drop_figure(v);
 	drop_beside(v);
+	drop_crowd(v);
 	drop_background(v);
 	drop_model(v);
+	v->has_places = false;
 	v->plugin->shadow_mode = 0;
 	v->play_state = RE_MOTION_STATE_LOOP;
 	v->hold = true;
@@ -1167,40 +1200,34 @@ struct beside_args {
 	bool ok;
 };
 
-/* As CMonsterList's Align sets the first enemy of a fight of three: in the left place, (-1, 0.004, 0)
- * with its offset and 0.004 more on y, at its scale, turned by the place's angle (-15, which the
- * engine's SetInstanceAngle turns over), receiving no shadow. */
-static void beside_fn(void *arg)
+/* A monster as CMonsterList's Align sets one on a place of a fight: at (x, 0.004, z) in the world
+ * (the game's place, its z turned over) with its offset and 0.004 more on y, at its scale, turned by
+ * yaw (the place's angle, which the engine's SetInstanceAngle turns over), receiving no shadow; its
+ * instance in *slot. False when it or its motion does not load. */
+static bool stand_monster(struct rb3d_view *v, int *slot, const struct beside_args *a, float x, float z, float yaw)
 {
-	struct beside_args *a = arg;
-	struct rb3d_view *v = a->v;
 	struct RE_plugin *p = v->plugin;
-	drop_beside(v);
-	if (!a->path) {
-		a->ok = true;
-		return;
-	}
 	int no = RE_create_instance(p);
 	struct RE_instance *inst = p->instances[no];
-	v->beside = no;
+	*slot = no;
 	RE_instance_set_type(inst, RE_ITYPE_SKINNED);
 	if (!RE_instance_load(inst, a->path) || !inst->model)
-		return;
+		return false;
 	if (inst->model->nr_bones == 0) {
 		RE_release_instance(p, no);
 		no = RE_create_instance(p);
 		inst = p->instances[no];
-		v->beside = no;
+		*slot = no;
 		RE_instance_set_type(inst, RE_ITYPE_STATIC);
 		if (!RE_instance_load(inst, a->path) || !inst->model)
-			return;
+			return false;
 	}
 	inst->draw = true;
 	inst->draw_shadow = false;
-	inst->pos[0] = -1.0f + a->offset[0];
+	inst->pos[0] = x + a->offset[0];
 	inst->pos[1] = 0.004f + a->offset[1] + 0.004f;
-	inst->pos[2] = -a->offset[2];
-	inst->yaw = 15.0f;
+	inst->pos[2] = z - a->offset[2];
+	inst->yaw = yaw;
 	glm_vec3_broadcast(a->scale, inst->scale);
 	inst->shadow_volume_bone_radius = a->radius;
 	inst->local_transform_needs_update = true;
@@ -1210,7 +1237,7 @@ static void beside_fn(void *arg)
 	inst->make_shadow = false;
 	if (a->motion && a->motion[0] && a->play && inst->type == RE_ITYPE_SKINNED) {
 		if (!RE_instance_load_motion(inst, a->motion) || !inst->motion)
-			return;
+			return false;
 		RE_motion_set_frame_range(inst->motion, (float)a->play->begin, (float)a->play->end);
 		RE_motion_set_loop_frame_range(inst->motion, (float)a->play->loop_begin, (float)a->play->loop_end);
 		RE_motion_set_state(inst->motion, a->play->loop ? RE_MOTION_STATE_LOOP : RE_MOTION_STATE_NOLOOP);
@@ -1219,7 +1246,21 @@ static void beside_fn(void *arg)
 	} else if (inst->type == RE_ITYPE_STATIC) {
 		inst->make_shadow = a->make_shadow;
 	}
-	a->ok = true;
+	return true;
+}
+
+/* As CMonsterList's Align sets the first enemy of a fight of three: in the left place, (-1, 0.004, 0),
+ * turned by the place's angle, -15. */
+static void beside_fn(void *arg)
+{
+	struct beside_args *a = arg;
+	struct rb3d_view *v = a->v;
+	drop_beside(v);
+	if (!a->path) {
+		a->ok = true;
+		return;
+	}
+	a->ok = stand_monster(v, &v->beside, a, -1.0f, 0.0f, 15.0f);
 }
 
 bool rb3d_view_beside(struct rb3d_view *v, const char *path, float scale, const float offset[3], bool make_shadow,
@@ -1247,6 +1288,136 @@ bool rb3d_view_beside(struct rb3d_view *v, const char *path, float scale, const 
 bool rb3d_view_has_beside(const struct rb3d_view *v)
 {
 	return instance_at(v, v->beside) != NULL;
+}
+
+/* The game's angles of the five places of a fight of five (CMonsterList's Align), as the yaw the
+ * engine's SetInstanceAngle makes of them. */
+static const float place_yaw[RB3D_PLACES] = { 15.f, 8.f, 0.f, -8.f, -15.f };
+
+static void crowd_fn(void *arg)
+{
+	struct beside_args *a = arg;
+	struct rb3d_view *v = a->v;
+	drop_crowd(v);
+	if (!a->path) {
+		a->ok = true;
+		return;
+	}
+	/* the view's model the fight's background, as fight_fn sets one */
+	struct RE_instance *bg = view_inst(v);
+	if (bg && bg->model) {
+		bg->draw_shadow = true;
+		bg->make_shadow = false;
+		bg->draw_edge = false;
+		glm_vec3_zero(bg->ambient);
+	}
+	for (int i = 0; i < RB3D_PLACES; i++)
+		if (!stand_monster(v, &v->crowd[i], a, rq_glb_fight_places[i][0], rq_glb_fight_places[i][1], place_yaw[i]))
+			return;
+	a->ok = true;
+}
+
+bool rb3d_view_crowd(struct rb3d_view *v, const char *path, float scale, const float offset[3], bool make_shadow,
+                     float shadow_bone_radius, const char *motion, const struct rb3d_play *play, char *err, size_t n)
+{
+	struct beside_args a = { v, path, scale > 0 ? scale : 1, { 0, 0, 0 }, make_shadow, shadow_bone_radius, motion, play,
+	                         false };
+	if (offset)
+		glm_vec3_copy((float *)offset, a.offset);
+	if (err && n)
+		err[0] = 0;
+	if (!rb3d_guard(crowd_fn, &a, err, n) || !a.ok) {
+		drop_crowd(v);
+		if (err && n && !err[0])
+			snprintf(err, n, "%s: no model there, or it or its motion does not read", path);
+		return false;
+	}
+	return true;
+}
+
+void rb3d_fight_look_default(struct rb3d_fight_look *look)
+{
+	memset(look, 0, sizeof *look);
+	look->dir[0] = -0.7f;
+	look->dir[1] = -1.3f;
+	look->dir[2] = 0.8f;
+	glm_vec3_one(look->sun);
+	glm_vec3_broadcast(0.4f, look->ambient);
+	look->fog_near = 10.f;
+	look->fog_far = 50.f;
+	glm_vec3_one(look->fog_color);
+}
+
+bool rb3d_fight_look_of(const struct rb3d_model *m, struct rb3d_fight_look *look)
+{
+	rb3d_fight_look_default(look);
+	if (!m || m->kind != RB3D_BG || m->bg_filter < 0)
+		return false;
+	for (int k = 0; k < 3; k++)
+		look->color[k] = m->bg_color[k];
+	look->alpha = m->bg_color[3];
+	if (m->bg_filter == 2)
+		look->color_mode = RB3D_COLOR_MULTIPLY;
+	else if (m->bg_filter == 1)
+		look->color_mode = RB3D_COLOR_ADD;
+	else if (m->bg_filter == 0 && m->bg_color[3] > 0)
+		look->color_mode = RB3D_COLOR_NORMAL;
+	return look->color_mode != RB3D_COLOR_NONE;
+}
+
+void rb3d_view_fight_look(struct rb3d_view *v, const struct rb3d_fight_look *look)
+{
+	v->has_look = look != NULL;
+	if (look)
+		v->look = *look;
+}
+
+void rb3d_view_set_places(struct rb3d_view *v, const bool floor[RB3D_PLACES])
+{
+	v->has_places = floor != NULL;
+	if (floor)
+		memcpy(v->place_floor, floor, sizeof v->place_floor);
+}
+
+/* The look's sun, ambient and fog on the plugin for a draw, as RQ MOD's engine sets a mod's background's
+ * (the sun a directional light, the plugin marked lit); without a look, the plugin's own. */
+static void apply_look(struct rb3d_view *v)
+{
+	struct RE_plugin *p = v->plugin;
+	const struct rb3d_fight_look *l = v->has_look ? &v->look : NULL;
+	struct RE_instance *sun = instance_at(v, v->light);
+	if (sun && sun->type != RE_ITYPE_DIRECTIONAL_LIGHT)
+		sun = NULL;
+	p->rq_lit = l && l->lit;
+	if (p->rq_lit) {
+		if (!sun) {
+			v->light = RE_create_instance(p);
+			sun = p->instances[v->light];
+			RE_instance_set_type(sun, RE_ITYPE_DIRECTIONAL_LIGHT);
+		}
+		/* ReignEngine's SetInstanceVector: the game's z turned over, made a unit */
+		sun->vec[0] = l->dir[0];
+		sun->vec[1] = l->dir[1];
+		sun->vec[2] = -l->dir[2];
+		glm_vec3_normalize(sun->vec);
+		glm_vec3_copy((float *)l->sun, sun->diffuse);
+		glm_vec3_copy((float *)l->ambient, p->global_ambient);
+	} else {
+		if (sun)
+			RE_release_instance(p, v->light);
+		v->light = -1;
+		glm_vec3_copy(v->ambient0, p->global_ambient);
+	}
+	if (l && l->fog) {
+		p->fog_mode = 1;
+		p->fog_type = RE_FOG_LINEAR;
+		p->fog_near = l->fog_near;
+		p->fog_far = l->fog_far;
+		glm_vec3_copy((float *)l->fog_color, p->fog_color);
+	} else {
+		p->fog_mode = v->fog_mode0;
+		p->fog_type = v->fog_type0;
+	}
 }
 
 void rb3d_view_set_room(struct rb3d_view *v, const uint8_t *cells, const float *height,
@@ -1575,6 +1746,7 @@ void rb3d_draw_default(struct rb3d_draw *d, int kind)
 	d->outline = true;
 	d->light_map = true;
 	d->shadow = true;
+	d->places = true;
 	d->back = RB3D_BACK_BLACK;
 	d->zoom = 1;
 	d->fov = 30;
@@ -1982,6 +2154,74 @@ static void room_marks(struct rb3d_view *v, struct ov *o)
 
 /* The room's cells, the walk mesh and the skeleton as lines, and the room's markers, over the
  * picture tex in the frame's camera. */
+/* A ring on each of the fight's five places at 0 m, in the world: green with a floor under it, red
+ * without (rb3d_view_set_places). */
+static void place_rings(struct rb3d_view *v, struct ov *o)
+{
+	const int SEG = 32;
+	const float R = 0.4f, W = 0.06f, Y = 0.02f;
+	for (int pass = 0; pass < 2; pass++) {
+		bool any = false;
+		for (int i = 0; i < RB3D_PLACES; i++)
+			any = any || v->place_floor[i] == (pass == 0);
+		if (!any)
+			continue;
+		if (pass == 0)
+			ov_part(o, GL_TRIANGLES, 0.35f, 0.95f, 0.45f, 0.9f);
+		else
+			ov_part(o, GL_TRIANGLES, 1.0f, 0.3f, 0.25f, 0.95f);
+		for (int i = 0; i < RB3D_PLACES; i++) {
+			if (v->place_floor[i] != (pass == 0))
+				continue;
+			float cx = rq_glb_fight_places[i][0], cz = rq_glb_fight_places[i][1];
+			for (int k = 0; k < SEG; k++) {
+				float a0 = 6.2831853f * k / SEG, a1 = 6.2831853f * (k + 1) / SEG;
+				ov_stroke(o, cx + R * cosf(a0), cz + R * sinf(a0), cx + R * cosf(a1), cz + R * sinf(a1), Y, W);
+			}
+		}
+	}
+}
+
+/* The look's colour over the frame in tex, as the game lays its background row's sprite over the 3D
+ * view: multiplied, added, or at its alpha; the frame's alpha kept. */
+static void color_layer(struct rb3d_view *v, GLuint tex, int w, int h)
+{
+	const struct rb3d_fight_look *l = &v->look;
+	if (!v->has_look || l->color_mode == RB3D_COLOR_NONE || !own.ok || !tex)
+		return;
+	if (!bind_own_fbo(tex, w, h))
+		ERROR("Incomplete framebuffer");
+	static const float quad[] = { -1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0 };
+	float a = 1;
+	glDisable(GL_DEPTH_TEST);
+	glDisable(GL_CULL_FACE);
+	glEnable(GL_BLEND);
+	switch (l->color_mode) {
+	case RB3D_COLOR_MULTIPLY:
+		glBlendFuncSeparate(GL_DST_COLOR, GL_ZERO, GL_ZERO, GL_ONE);
+		break;
+	case RB3D_COLOR_ADD:
+		glBlendFuncSeparate(GL_ONE, GL_ONE, GL_ZERO, GL_ONE);
+		break;
+	default:
+		a = l->alpha / 255.f;
+		glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
+		break;
+	}
+	mat4 id;
+	glm_mat4_identity(id);
+	glUseProgram(own.line);
+	glUniformMatrix4fv(own.line_mvp, 1, GL_FALSE, id[0]);
+	glUniform4f(own.line_color, l->color[0] / 255.f, l->color[1] / 255.f, l->color[2] / 255.f, a);
+	glBindVertexArray(own.line_vao);
+	glBindBuffer(GL_ARRAY_BUFFER, own.line_vbo);
+	glBufferData(GL_ARRAY_BUFFER, sizeof quad, quad, GL_STREAM_DRAW);
+	glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+	glBindBuffer(GL_ARRAY_BUFFER, 0);
+	glBindVertexArray(0);
+	glUseProgram(0);
+}
+
 static void overlays(struct rb3d_view *v, const struct rb3d_draw *d, GLuint tex, int w, int h)
 {
 	struct RE_instance *inst = view_inst(v);
@@ -1991,7 +2231,8 @@ static void overlays(struct rb3d_view *v, const struct rb3d_draw *d, GLuint tex,
 	bool walk = d->walk && v->nwalk > 0;
 	bool cells = d->cells && v->room_cells;
 	bool marks = d->marks && v->room_cells;
-	if (!skel && !walk && !cells && !marks)
+	bool places = d->places && v->has_places;
+	if (!skel && !walk && !cells && !marks && !places)
 		return;
 	if (inst->local_transform_needs_update)
 		RE_instance_update_local_transform(inst);
@@ -2033,6 +2274,8 @@ static void overlays(struct rb3d_view *v, const struct rb3d_draw *d, GLuint tex,
 	/* every point is in the model's space: through its place, angles and scale into the world */
 	for (int i = 0; i < o.n; i++)
 		place_point(inst->local_transform, &o.pts[(size_t)i * 3], &o.pts[(size_t)i * 3]);
+	if (places)
+		place_rings(v, &o);   /* in the world */
 	mat4 view, proj, mvp;
 	RE_calc_view_matrix(&v->plugin->camera, NULL, view);
 	glm_mat4_copy(v->plugin->proj_transform, proj);
@@ -2098,7 +2341,8 @@ static void draw_fn(void *arg)
 	int w = sp->texture.w, h = sp->texture.h;
 	p->draw_options[RE_DRAW_OPTION_EDGE] = d->outline ? 1 : 0;
 	p->light_map_mode = d->light_map ? 1 : 0;
-	p->shadow_mode = d->shadow && v->bg >= 0 ? 2 : 0;
+	p->shadow_mode = d->shadow && (v->bg >= 0 || has_crowd(v)) ? 2 : 0;
+	apply_look(v);
 
 	/* The clock moves the motion by the time since the last draw, as the engine's RE_update_model
 	 * does; a draw whose clock stands still shows the frame as it is. */
@@ -2154,6 +2398,7 @@ static void draw_fn(void *arg)
 		white_back = false;
 		v->shown = black;
 	}
+	color_layer(v, v->shown, w, h);
 	overlays(v, d, v->shown, w, h);
 }
 
@@ -2215,6 +2460,7 @@ bool rb3d_view_draw(struct rb3d_view *v, uint64_t ms, const struct rb3d_draw *d,
 	if (scissor)
 		glEnable(GL_SCISSOR_TEST);
 	if (!ok) {
+		drop_crowd(v);
 		drop_background(v);
 		drop_model(v);
 		v->shown = 0;

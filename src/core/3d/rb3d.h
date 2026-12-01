@@ -53,6 +53,8 @@ struct rb3d_model {
 	int entry;           /* the first MonsterInfo entry that draws it (its no), or -1 */
 	int nentries;        /* the entries that draw it */
 	int bg_no;           /* its number in BattleBackground.acx, or -1 */
+	int bg_color[4];     /* BattleBackground.acx: the colour laid over a fight's 3D view on it, r, g, b, a */
+	int bg_filter;       /* and how (0 over it at a, 1 added, 2 multiplied), or -1 */
 	int *map_nos;        /* a room: its numbers in MapInfo.acx, the map numbers the game loads it by */
 	int nmap_nos;
 	int object;          /* its number in MapObject.acx, or -1 */
@@ -171,6 +173,47 @@ bool rb3d_view_beside(struct rb3d_view *v, const char *path, float scale, const 
                       float shadow_bone_radius, const char *motion, const struct rb3d_play *play, char *err, size_t n);
 bool rb3d_view_has_beside(const struct rb3d_view *v);
 
+/* A fight's monsters on its five places, as CMonsterList's Align sets a fight of five (from the left:
+ * the front left, the back left, the middle, the back right, the front right): the model at path on
+ * each, turned as its place turns it, at scale and offset (its MonsterInfo スケール and 位置),
+ * playing its motion as rb3d_view_beside's does, casting its shadow while the motion plays when
+ * make_shadow says so; the view's model is then the fight's background, as a fight sets one
+ * (receiving the shadow, casting none, no outline). path NULL takes them away, as does
+ * rb3d_view_load. False with a message when it does not load. */
+#define RB3D_PLACES 5
+bool rb3d_view_crowd(struct rb3d_view *v, const char *path, float scale, const float offset[3], bool make_shadow,
+                     float shadow_bone_radius, const char *motion, const struct rb3d_play *play, char *err, size_t n);
+
+/* What a fight lays over its background (rq.battle.background's light, ambient, fog and color; a game
+ * background's row's colour). lit: the TapirEngine's lit meshes take the sun (dir, the way it shines
+ * in the game's space, as the Lua line gives it; sun, its colour) and the ambient, half-Lambert, as
+ * RQ MOD's engine lights a mod's background (Rance Quest's own fights are drawn unlit). fog: linear
+ * fog from the camera, nothing at fog_near and all fog_color at fog_far. color_mode: a picture of one
+ * colour (color, 0 to 255) over the 3D view, multiplied, added, or laid at alpha (0 to 255), as the
+ * game lays its row's sprite. */
+enum { RB3D_COLOR_NONE, RB3D_COLOR_MULTIPLY, RB3D_COLOR_ADD, RB3D_COLOR_NORMAL };
+struct rb3d_fight_look {
+	bool lit;
+	float dir[3], sun[3], ambient[3];
+	bool fog;
+	float fog_near, fog_far, fog_color[3];
+	int color_mode;
+	int color[3];
+	int alpha;
+};
+/* None of it, with the game's sun and ambient (CBattleMode's CreateLightInfo: the way
+ * (-0.7, -1.3, 0.8), white, the ambient 0.4) in the lit fields. */
+void rb3d_fight_look_default(struct rb3d_fight_look *look);
+/* A game background's row's colour (bg_color, bg_filter) as a look's: false when it lays none. */
+bool rb3d_fight_look_of(const struct rb3d_model *m, struct rb3d_fight_look *look);
+/* The view's look from its next draw on; NULL: none (as a game's fight draws its own: unlit, no
+ * fog, no colour). Kept through rb3d_view_load. */
+void rb3d_view_fight_look(struct rb3d_view *v, const struct rb3d_fight_look *look);
+
+/* The five places marked by rb3d_draw's places: a ring on each at 0 m, green where floor says it has a
+ * floor (rq_glb_background_check's), red where not. NULL takes them away, as does rb3d_view_load. */
+void rb3d_view_set_places(struct rb3d_view *v, const bool floor[RB3D_PLACES]);
+
 /* A model of a mod's own, read from its glTF file by the copy of RQ MOD's reader (rq_glb.h, which
  * holds no OpenGL): rb3d_view_load(v, path) builds it from glb in the place of the game's files, as
  * RQ MOD's engine builds a mod's model, and its animations play by their names in Shift-JIS (as
@@ -284,6 +327,7 @@ struct rb3d_draw {
 	int back;            /* under the model: black (the renderer's own), white, or see-through
 	                        (the frame drawn over black and over white, the alpha from the two) */
 	bool fight_camera;   /* with a fight background: the game's camera and projection */
+	bool places;         /* the fight's five places (rb3d_view_set_places) */
 	float yaw, pitch;    /* the orbit camera, in degrees, around the model's box (a room's: its walk mesh's);
 	                        yaw 0 and pitch -90 look straight down with north up */
 	float zoom;          /* 1: the whole box in view; 2: twice as close */

@@ -717,7 +717,8 @@ bool mod_model_open_layout(const char *path, struct mod_model *out, char *why, s
 }
 
 /* Whether the file is in a folder named rooms (any case), where a mod keeps its rooms. */
-static bool in_rooms_folder(const char *path)
+/* Whether the file is in a folder of that name (any case). */
+static bool in_folder(const char *path, const char *name)
 {
 	const char *end = NULL;
 	for (const char *c = path; *c; c++)
@@ -728,16 +729,43 @@ static bool in_rooms_folder(const char *path)
 	const char *start = end;
 	while (start > path && start[-1] != '/' && start[-1] != '\\')
 		start--;
-	return end - start == 5 && !strncasecmp(start, "rooms", 5);
+	size_t len = strlen(name);
+	return (size_t)(end - start) == len && !strncasecmp(start, name, len);
+}
+
+/* ---- a fight background ---- */
+
+bool mod_model_open_background(const char *path, struct mod_model *out, char *why, size_t n)
+{
+	if (!open_model(path, NULL, NULL, false, out, why, n))
+		return false;
+	out->background = true;
+	if (!out->glb)
+		return true;
+	struct rq_glb_report rep = { 0 };
+	int errors = rq_glb_background_check(out->glb, &rep, out->place_floor);
+	for (int i = 0; i < rep.nproblems; i++)
+		add_problem(out, rep.problems[i].error, rep.problems[i].text);
+	rq_glb_report_free(&rep);
+	if (errors) {
+		/* RQ MOD's call refuses it: nothing of it is drawn */
+		rq_glb_free(out->glb);
+		out->glb = NULL;
+	}
+	return true;
 }
 
 bool mod_model_open_auto(const char *path, int room, struct mod_model *out, char *why, size_t n)
 {
+	if (room == 3)
+		return mod_model_open_background(path, out, why, n);
 	if (room == 2 || (room < 0 && mod_model_is_layout(path)))
 		return mod_model_open_layout(path, out, why, n);
 	if (room == 0)
 		return mod_model_open(path, out, why, n);
-	if (room == 1 || in_rooms_folder(path))
+	if (room < 0 && in_folder(path, "backgrounds"))
+		return mod_model_open_background(path, out, why, n);
+	if (room == 1 || in_folder(path, "rooms"))
 		return mod_model_open_room(path, out, why, n);
 	if (!mod_model_open_room(path, out, why, n))
 		return false;
@@ -971,6 +999,57 @@ void mod_model_figure_line(const struct mod_model *m, char *out, size_t n)
 	snprintf(out, n, LUA_DUNGEON_FIGURE, id, file, extra);
 }
 
+/* Three numbers as a mod would write them, into a, b and c. */
+static void three(const float *v, char a[40], char b[40], char c[40])
+{
+	num_text(v[0], a, 40);
+	num_text(v[1], b, 40);
+	num_text(v[2], c, 40);
+}
+
+void mod_model_background_line(const struct mod_model *m, const struct rb3d_fight_look *look, bool light,
+                               bool ambient, char *out, size_t n)
+{
+	char id[128], file[700], extra[1600] = "", part[400], a[40], b[40], c[40], d[40], e[40], f[40];
+	mod_model_id(m, id, sizeof id);
+	lua_text(m->name, file, sizeof file);
+	size_t len = 0;
+#define ADD(...) do { snprintf(part, sizeof part, __VA_ARGS__); \
+                      len += snprintf(extra + len, len < sizeof extra ? sizeof extra - len : 0, "%s", part); } while (0)
+	if (look && light) {
+		three(look->dir, a, b, c);
+		three(look->sun, d, e, f);
+		ADD(LUA_BG_LIGHT, a, b, c, d, e, f);
+	}
+	if (look && ambient) {
+		three(look->ambient, a, b, c);
+		ADD(LUA_BG_AMBIENT, a, b, c);
+	}
+	if (look && look->fog) {
+		num_text(look->fog_near, a, sizeof a);
+		num_text(look->fog_far, b, sizeof b);
+		three(look->fog_color, c, d, e);
+		ADD(LUA_BG_FOG, a, b, c, d, e);
+	}
+	if (look && look->color_mode != RB3D_COLOR_NONE) {
+		char mode[200] = "", alpha[40] = "";
+		if (look->color_mode == RB3D_COLOR_NORMAL)
+			snprintf(alpha, sizeof alpha, LUA_BG_ALPHA, look->alpha);
+		if (look->color_mode != RB3D_COLOR_MULTIPLY)
+			snprintf(mode, sizeof mode, LUA_BG_MODE, look->color_mode == RB3D_COLOR_ADD ? "add" : "normal", alpha);
+		ADD(LUA_BG_COLOR, look->color[0], look->color[1], look->color[2], mode);
+	}
+#undef ADD
+	snprintf(out, n, LUA_BATTLE_BACKGROUND, id, file, extra);
+}
+
+void mod_model_fight_line(const struct mod_model *m, char *out, size_t n)
+{
+	char id[128];
+	mod_model_id(m, id, sizeof id);
+	snprintf(out, n, LUA_BATTLE_ON_BG, id);
+}
+
 void mod_model_room_line(const struct mod_model *m, char *out, size_t n)
 {
 	char id[128], file[700], extra[200] = "";
@@ -1124,6 +1203,29 @@ static bool draw_room(struct rb3d_view *v, const struct mod_model *m, const stru
 	return true;
 }
 
+/* A fight background drawn as the 3D tab draws it: by the fight's camera with its five places marked,
+ * then with the Cockroach (the model table's 100122) on each place. */
+static bool draw_background(struct rb3d_view *v, const struct mod_model *m, const struct rb3d_list *l, cJSON *o,
+                            char *err, size_t n)
+{
+	struct rb3d_draw d;
+	rb3d_draw_default(&d, RB3D_BG);
+	rb3d_view_set_places(v, m->place_floor);
+	if (!rb3d_view_crowd(v, NULL, 1, NULL, false, 0, NULL, NULL, err, n) || !rb3d_view_draw(v, 0, &d, err, n))
+		return false;
+	cJSON_AddBoolToObject(o, "fight_camera", true);
+	const struct rb3d_entry *e = l ? rb3d_list_entry(l, 100122) : NULL;
+	int k = e && e->poly ? rb3d_list_find(l, RB3D_CHARA, e->poly) : -1;
+	if (k < 0)
+		return true;
+	float off[3] = { e->x, e->y, e->z };
+	if (!rb3d_view_crowd(v, l->m[k].path, e->scale, off, e->make_shadow, e->shadow_bone_radius, NULL, NULL, err, n) ||
+	    !rb3d_view_draw(v, 0, &d, err, n))
+		return false;
+	cJSON_AddStringToObject(o, "monsters", l->m[k].folder);
+	return true;
+}
+
 /* The fight background the check draws on: the one the browser's own checks use, else the first. */
 static const char *fight_background(const struct rb3d_list *l)
 {
@@ -1225,14 +1327,15 @@ static bool check_drawing(const char *dir, struct mod_model *m, const struct mod
 			rb3d_moves_path(m->game_path, path, sizeof path);
 			rb3d_set_mod_moves(path, m->glb);
 		} else {
-			snprintf(path, sizeof path, "%s", m->room ? MOD_ROOM_PATH : MOD_MODEL_PATH);
+			snprintf(path, sizeof path, "%s", m->background ? MOD_BG_PATH : m->room ? MOD_ROOM_PATH : MOD_MODEL_PATH);
 			rb3d_set_mod_model(path, m->glb);
 		}
 		uint64_t t0 = SDL_GetTicks64();
 		ok = rb3d_view_load(v, path, err, n);
 		if (ok) {
 			cJSON_AddNumberToObject(o, "load_ms", (double)(SDL_GetTicks64() - t0));
-			ok = m->room ? draw_room(v, m, l.n ? &l : NULL, o, err, n) : draw_all(v, m, bg, o, err, n);
+			ok = m->background ? draw_background(v, m, l.n ? &l : NULL, o, err, n)
+			   : m->room ? draw_room(v, m, l.n ? &l : NULL, o, err, n) : draw_all(v, m, bg, o, err, n);
 		}
 		if (ok && back && back->glb && eo) {
 			char eerr[700] = "";
@@ -1247,6 +1350,30 @@ static bool check_drawing(const char *dir, struct mod_model *m, const struct mod
 	SDL_DestroyWindow(win);
 	SDL_Quit();
 	return ok;
+}
+
+/* "as a fight background: ..." lines: each place's floor and the Lua line. */
+static void print_background(const struct mod_model *m, cJSON *o)
+{
+	static const char *const where[5] = { "front left", "back left", "middle", "back right", "front right" };
+	cJSON *bo = cJSON_AddObjectToObject(o, "background");
+	cJSON *places = cJSON_AddArrayToObject(bo, "places");
+	int floors = 0;
+	for (int i = 0; i < 5; i++) {
+		cJSON *p = cJSON_CreateObject();
+		cJSON_AddNumberToObject(p, "place", i + 1);
+		cJSON_AddBoolToObject(p, "floor", m->place_floor[i]);
+		cJSON_AddItemToArray(places, p);
+		floors += m->place_floor[i];
+		printf("as a fight background: place %d (%s, %.2f m east and %.0f m north of the middle place): %s\n", i + 1,
+		       where[i], rq_glb_fight_places[i][0], 0.f - rq_glb_fight_places[i][1], m->place_floor[i] ? "on the floor"
+		       : "no floor within 0.5 m of 0 m");
+	}
+	cJSON_AddNumberToObject(bo, "floors", floors);
+	char line[2400];
+	mod_model_background_line(m, NULL, false, false, line, sizeof line);
+	cJSON_AddStringToObject(bo, "line", line);
+	printf("as a fight background: %s\n", line);
 }
 
 static void print_facts(const struct mod_model *m)
@@ -1791,8 +1918,13 @@ int run_check_model(const char *dir, const char *file, const char *out_path, con
 {
 	struct mod_model m;
 	char why[1200];
-	bool layout = room_mode == 2 || mod_model_is_layout(file);
-	bool room = room_mode == 1 || layout;
+	bool background = room_mode == 3;
+	bool layout = !background && (room_mode == 2 || mod_model_is_layout(file));
+	bool room = !background && (room_mode == 1 || layout);
+	if (background && moves_for) {
+		fprintf(stderr, APP_EXE ": --animations-for takes an animations file, not a fight background: %s\n", file);
+		return 2;
+	}
 	if (export_room && !layout) {
 		fprintf(stderr, APP_EXE ": --export-room takes a layout (a .json of cells): %s is read as a glTF file\n", file);
 		return 2;
@@ -1845,7 +1977,8 @@ int run_check_model(const char *dir, const char *file, const char *out_path, con
 			fprintf(stderr, APP_EXE ": %s\n", why);
 			return 1;
 		}
-	} else if (!(room ? mod_model_open_room(file, &m, why, sizeof why) : mod_model_open(file, &m, why, sizeof why))) {
+	} else if (!(background ? mod_model_open_background(file, &m, why, sizeof why)
+	             : room ? mod_model_open_room(file, &m, why, sizeof why) : mod_model_open(file, &m, why, sizeof why))) {
 		fprintf(stderr, APP_EXE ": %s\n", why);
 		return 1;
 	}
@@ -1854,7 +1987,8 @@ int run_check_model(const char *dir, const char *file, const char *out_path, con
 	cJSON_AddStringToObject(root, "browser", BROWSER_VERSION);
 	cJSON_AddStringToObject(root, "file", m.name);
 	cJSON_AddNumberToObject(root, "bytes", (double)m.bytes);
-	cJSON_AddStringToObject(root, "read_as", layout ? "layout" : room ? "room" : m.game_folder ? "animations" : "model");
+	cJSON_AddStringToObject(root, "read_as", background ? "background" : layout ? "layout" : room ? "room"
+	                        : m.game_folder ? "animations" : "model");
 	cJSON *probs = cJSON_AddArrayToObject(root, "problems");
 	for (int i = 0; i < m.nproblems; i++) {
 		printf("%s: %s\n", m.problems[i].error ? "error" : "note", m.problems[i].text);
@@ -1905,6 +2039,9 @@ int run_check_model(const char *dir, const char *file, const char *out_path, con
 		} else if (room) {
 			print_facts(&m);
 			print_room(&m, root);
+		} else if (background) {
+			print_facts(&m);
+			print_background(&m, root);
 		} else {
 			print_facts(&m);
 			print_monster(&m, root);
@@ -1945,7 +2082,12 @@ int run_check_model(const char *dir, const char *file, const char *out_path, con
 				const char *fight = cJSON_GetObjectItemCaseSensitive(dj, "fight_background") ?
 				                    ", then in a fight with its shadow" : "";
 				const cJSON *fig = cJSON_GetObjectItemCaseSensitive(dj, "figure");
-				if (m.room)
+				const cJSON *crowd = cJSON_GetObjectItemCaseSensitive(dj, "monsters");
+				if (m.background)
+					printf("drawn: by the fight's camera with its five places marked%s%s%s\n",
+					       cJSON_IsString(crowd) ? ", then with " : "", cJSON_IsString(crowd) ? crowd->valuestring : "",
+					       cJSON_IsString(crowd) ? " on each place" : "");
+				else if (m.room)
 					printf("drawn: from above with its cells and markers (the mouse names %d of its %d floor cells "
 					       "back)%s%s%s%s\n", json_int(dj, "cells_picked"), json_int(dj, "cells_shown"),
 					       cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(dj, "map_camera")) ?
@@ -1982,7 +2124,7 @@ int run_check_model(const char *dir, const char *file, const char *out_path, con
 	cJSON_AddNumberToObject(root, "errors", errors);
 	cJSON_AddNumberToObject(root, "notes", notes);
 	cJSON_AddBoolToObject(root, "taken", errors == 0);
-	const char *as = layout ? " as a layout" : room ? " as a room" : "";
+	const char *as = background ? " as a fight background" : layout ? " as a layout" : room ? " as a room" : "";
 	if (errors)
 		printf("%s: RQ MOD refuses it%s: %d %s, %d %s\n", m.name, as, errors, errors == 1 ? "error" : "errors", notes,
 		       notes == 1 ? "note" : "notes");

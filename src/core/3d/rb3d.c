@@ -16,6 +16,7 @@
 #include "system4/archive.h"
 #include "system4/cg.h"
 #include "system4/hashtable.h"
+#include "system4/utfsjis.h"
 
 #include "3d_internal.h"
 #include "asset_manager.h"
@@ -28,6 +29,7 @@
 #include "rb3d.h"
 #include "rb3d_private.h"
 #include "rq_glb.h"
+#include "rq_effect.h"
 
 /* ---- OpenGL past 1.1 (gfx/gl.h) ---- */
 
@@ -627,6 +629,8 @@ struct rb3d_view {
 	int fog_mode0, fog_type0;
 	bool has_places;
 	bool place_floor[RB3D_PLACES];
+	/* an effect file of a mod's own played on the model (rb3d_view_effect) */
+	int fx;                   /* its instance, or -1 */
 };
 
 static struct RE_instance *instance_at(const struct rb3d_view *v, int i)
@@ -694,7 +698,7 @@ struct rb3d_view *rb3d_view_new(const char *red_path_in, int w, int h, char *err
 	}
 	struct rb3d_view *v = xcalloc(1, sizeof *v);
 	v->sprite = sp;
-	v->inst = v->bg = v->beside = v->figure = v->light = -1;
+	v->inst = v->bg = v->beside = v->figure = v->light = v->fx = -1;
 	for (int i = 0; i < RB3D_PLACES; i++)
 		v->crowd[i] = -1;
 	v->play_state = RE_MOTION_STATE_LOOP;
@@ -845,8 +849,17 @@ static void drop_figure(struct rb3d_view *v)
 	v->figure = -1;
 }
 
+static void drop_fx(struct rb3d_view *v)
+{
+	if (v->fx >= 0)
+		RE_release_instance(v->plugin, v->fx);
+	v->fx = -1;
+}
+
 static void drop_model(struct rb3d_view *v)
 {
+	/* an effect on the model goes with it: rb3d_view_effect plays it again on the next */
+	drop_fx(v);
 	if (v->inst >= 0)
 		RE_release_instance(v->plugin, v->inst);
 	v->inst = -1;
@@ -2506,4 +2519,160 @@ uint8_t *rb3d_view_rgba(struct rb3d_view *v, int *w, int *h)
 void rb3d_view_info(const struct rb3d_view *v, struct rb3d_info *out)
 {
 	*out = v->info;
+}
+
+/* ---- an effect file of a mod's own (rq.battle.effect), played as RQ MOD plays one ---- */
+
+/* The key the plugin's effect cache keeps it under, as RQ MOD keeps a mod's (Data\Effect\*f<n>\...). */
+#define FX_KEY "Data\\Effect\\*rb\\effect"
+
+struct fx_copy {
+	struct hash_table *ht;
+	const char *skip;
+};
+
+static void fx_copy_slot(struct ht_slot *slot, void *data)
+{
+	struct fx_copy *c = data;
+	if (strcmp(slot->key, c->skip))
+		ht_put(c->ht, slot->key, slot->value);
+}
+
+/* The effect's instance and what the cache built for it (its pictures and models), as RQ MOD drops a
+ * mod's effect from a plugin. */
+static void forget_fx(struct rb3d_view *v)
+{
+	drop_fx(v);
+	struct RE_plugin *p = v->plugin;
+	struct pae *pae = p && p->effect_cache ? ht_get(p->effect_cache, FX_KEY, NULL) : NULL;
+	if (!pae)
+		return;
+	struct fx_copy c = { ht_create(32), FX_KEY };
+	ht_foreach(p->effect_cache, fx_copy_slot, &c);
+	ht_free(p->effect_cache);
+	p->effect_cache = c.ht;
+	pae_free(pae);
+}
+
+struct fx_args {
+	struct rb3d_view *v;
+	const struct rq_effect *e;
+	const char *bone;
+	const float *at;
+	char *why;
+	size_t n;
+	bool ok;
+};
+
+static void fx_fn(void *arg)
+{
+	struct fx_args *a = arg;
+	struct rb3d_view *v = a->v;
+	struct RE_plugin *p = v->plugin;
+	forget_fx(v);
+	struct pae *pae = rq_effect_pae(a->e, p->aar, FX_KEY, a->why, a->n);
+	if (!pae)
+		return;
+	ht_put(p->effect_cache, FX_KEY, pae);
+	int index = RE_create_instance(p);
+	struct RE_instance *inst = instance_at(v, index);
+	if (!inst || !RE_instance_set_type(inst, RE_ITYPE_PARTICLE_EFFECT) || !RE_instance_load(inst, FX_KEY) ||
+	    !inst->effect || !inst->motion) {
+		if (inst)
+			RE_release_instance(p, index);
+		snprintf(a->why, a->n, "the engine made no instance of it");
+		return;
+	}
+	/* on the model, or at the point (its target itself), as RQ MOD's effect_play */
+	struct RE_instance *t = a->at ? NULL : view_inst(v);
+	inst->target[0] = t ? v->inst : index;
+	if (t) {
+		glm_vec3_copy(t->pos, inst->pos);
+	} else {
+		inst->pos[0] = a->at ? a->at[0] : 0.f;
+		inst->pos[1] = a->at ? a->at[1] : 0.f;
+		inst->pos[2] = a->at ? -a->at[2] : 0.f;
+	}
+	inst->local_transform_needs_update = true;
+	if (a->bone && a->bone[0])
+		inst->effect->rq_bone = utf2sjis(a->bone, 0);
+	inst->motion->current_frame = inst->motion->frame_begin;
+	inst->motion->state = RE_MOTION_STATE_NOLOOP;
+	v->fx = index;
+	a->ok = true;
+}
+
+bool rb3d_view_effect(struct rb3d_view *v, const struct rq_effect *e, const char *bone, const float at[3], char *err,
+                      size_t n)
+{
+	char why[600] = "";
+	struct fx_args a = { v, e, bone, at, why, sizeof why, false };
+	if (!rb3d_guard(fx_fn, &a, err, n))
+		return false;
+	if (!a.ok) {
+		snprintf(err, n, "%s", why[0] ? why : "it could not be built");
+		return false;
+	}
+	return true;
+}
+
+void rb3d_view_effect_drop(struct rb3d_view *v)
+{
+	if (v)
+		forget_fx(v);
+}
+
+static struct RE_instance *fx_inst(const struct rb3d_view *v)
+{
+	struct RE_instance *inst = instance_at(v, v->fx);
+	return inst && inst->type == RE_ITYPE_PARTICLE_EFFECT && inst->motion ? inst : NULL;
+}
+
+bool rb3d_view_effect_range(const struct rb3d_view *v, int *first, int *last)
+{
+	struct RE_instance *inst = fx_inst(v);
+	if (!inst)
+		return false;
+	*first = (int)inst->motion->frame_begin;
+	*last = (int)inst->motion->frame_end;
+	return true;
+}
+
+float rb3d_view_effect_frame(const struct rb3d_view *v)
+{
+	struct RE_instance *inst = fx_inst(v);
+	if (!inst || inst->motion->state == RE_MOTION_STATE_STOP)
+		return -1.f;
+	return inst->motion->current_frame;
+}
+
+void rb3d_view_effect_seek(struct rb3d_view *v, float frame)
+{
+	struct RE_instance *inst = fx_inst(v);
+	if (!inst)
+		return;
+	struct motion *m = inst->motion;
+	if (frame < m->frame_begin)
+		frame = m->frame_begin;
+	if (frame > m->frame_end)
+		frame = m->frame_end;
+	m->current_frame = frame;
+	m->state = RE_MOTION_STATE_NOLOOP;
+	v->hold = true;
+}
+
+int rb3d_view_bones(const struct rb3d_view *v, char ***out)
+{
+	*out = NULL;
+	struct RE_instance *inst = view_inst(v);
+	if (!inst || !inst->model || inst->model->nr_bones <= 0)
+		return 0;
+	int nb = inst->model->nr_bones;
+	char **names = xcalloc(nb, sizeof *names);
+	for (int i = 0; i < nb; i++) {
+		const char *s = inst->model->bones[i].name;
+		names[i] = s && s[0] ? sjis2utf(s, 0) : xstrdup("");
+	}
+	*out = names;
+	return nb;
 }

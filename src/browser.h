@@ -202,6 +202,13 @@ void tab3d_open_model(int model);          /* the 3D tab on the model, with its 
  * 3D tab in the place of the one open before; false (a message in the status line) without the 3D
  * view. */
 bool tab3d_open_file(const char *path);
+/* An effect file of a mod's own (rq.battle.effect) played on the monster shown, the Cockroach in a fight
+ * when none is: false (a status line saying why) when it does not read. */
+bool tab3d_open_effect(const char *path);
+/* --shot 3d --effect FILE: the effect on the model picked at frame (its middle unless given), on the
+ * bone, or at the point at; false with a message. */
+bool tab3d_effect_shot(const char *path, int frame, bool frame_given, const char *bone, const float *at, char *err,
+                       size_t n);
 /* --shot 3d's --model, before tab3d_shot: the file at path opened in the 3D tab, base the game model
  * (100001...) whose attack effects and shadow it takes, beside it in a fight (0: the Cockroach's,
  * -1: none beside it), scale the size its Lua line gives (0: 1); room 1 (--room) read as a room's
@@ -381,6 +388,43 @@ void mod_model_figure_line(const struct mod_model *m, char *out, size_t n);
  * and read back as a room's file, its floor, markers and drawing compared with the layout's. 0 when
  * RQ MOD takes it, 3 when it refuses it (or the view could not draw what the reader took, or the
  * export read back differs), 1 when it could not be checked. */
+/* ---- an effect file of a mod's own (mod_effect.c, with the 3D view) ---- */
+
+/* An effect file (rq.battle.effect) read and checked as RQ MOD reads one, by the copy of its reader. */
+struct rq_effect;
+struct mod_effect {
+	char *path;               /* UTF-8, as opened */
+	char *name;               /* its file's name: sparks.json */
+	char *stem;               /* without its extension: sparks */
+	char *rel;                /* its path from its mod's folder ("effects/sparks.json"), or its name */
+	bool mod_folder;          /* a folder above it has a mod.json: the files it names are read from there */
+	struct rq_effect *e;      /* NULL when the reader refused it (its problems say why) */
+	/* what it has when the reader took it (rq_effect_info) */
+	int objects, billboards, models, shakes, particles, pictures, model_files, first, last, bones;
+	size_t files_bytes;
+	bool play_bone;
+	struct mod_problem *problems;
+	int nproblems, nerrors;
+	size_t bytes;
+	unsigned long long stamp; /* win_file_stamp when it was read */
+	double ms;                /* read and checked in */
+};
+/* A .json whose top level has "objects" (no "cells", no "base"), or one in a folder named effects
+ * that is not JSON. */
+bool mod_effect_is_effect(const char *path);
+/* Reads and checks the file at path; false with why when it cannot be read at all (a file RQ MOD
+ * refuses is read: out->e NULL, its problems saying why). */
+bool mod_effect_open(const char *path, struct mod_effect *out, char *why, size_t n);
+void mod_effect_free(struct mod_effect *m);
+/* The rq.battle.effect line and a rq.battle.play_effect line: on the enemy at place 2 with the bone
+ * (NULL or "": none), or at the point at when given. */
+void mod_effect_lines(const struct mod_effect *m, const char *bone, const float *at, char *def, size_t dn, char *play,
+                      size_t pn);
+/* The i-th bone it names (UTF-8). */
+const char *mod_effect_bone(const struct mod_effect *m, int i);
+/* --check-model on an effect file: exit code 0 taken, 3 refused, 1 not checked. */
+int run_check_effect(const char *dir, const char *file, const char *out_path);
+
 int run_check_model(const char *dir, const char *file, const char *out_path, const char *moves_for, int room,
                     const char *export_room);
 

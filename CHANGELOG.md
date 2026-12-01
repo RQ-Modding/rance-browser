@@ -103,8 +103,8 @@ so, and the export's files kept whole through Blender.
 - **The 3D library builds a room from a layout of cells** (RQ MOD 2.75.0's `rq.dungeon.room` with a
   `layout`) with a copy of RQ MOD's builder on the player's game files, and checks it as RQ MOD
   checks one at its call (`rb3d_layout_check`), for RQ Map Editor, which takes the library.
-- **A layout of cells opens in the 3D tab** (a `.json` with `skin` and `cells`; **Open a model or room
-  file (.glb, .gltf, .json)...**, a file dropped on the window, or its path on the command line;
+- **A layout of cells opens in the 3D tab** (a `.json` with `skin` and `cells`; **Open a model, room
+  or effect file...**, a file dropped on the window, or its path on the command line;
   **Read it as a layout** for a file of another name): built by the builder's copy from the player's
   pictures and props and checked as `rq.dungeon.room` checks a layout, then read as a room, with
   RQ MOD's errors and notes, the room drawn with its cells, markers and Rance, what the builder made
@@ -223,6 +223,29 @@ so, and the export's files kept whole through Blender.
   alone), and `--check` finds each of its 105 names in the game's Flash files (`effect_models`,
   `effects` and `effects_not_in_game` in the JSON's `names`). Costs: a table of 3 KB read when a game
   opens.
+- **An effect file of a mod's own** (RQ MOD 2.77.0's `rq.battle.effect`: a `.json` of objects, its
+  pictures and models beside it) opens in the 3D tab: **Open a model, room or effect file...**, a file
+  dropped on the window, or its path on the command line (a `.json` whose top level has `objects`
+  and no `cells` or `base`, or one in a folder named `effects`). A copy of RQ MOD's reader
+  (`src/core/3d/rq_effect.c`) reads and checks it, its files read from its mod's folder (the folder
+  above it with a `mod.json`) with RQ MOD's words, and the copy of the engine's particle code plays
+  it on the monster shown in a fight, as RQ MOD plays it: on the Cockroach on the Cave's background by
+  the fight's camera when the model shown is no monster. On the right: each error and note, what it
+  holds (its objects, billboards, models, shakes, particles, pictures and frames), a slider over its
+  frames with **Play** and **Pause**, **From its start** and **Again** (played again a moment after
+  its end), the bone its places named `""` are on (the model's bones, those the file names marked; a
+  bone it names that the model lacks said) or **At a point**, and the `rq.battle.effect` and
+  `rq.battle.play_effect` lines. A shake moves the 3D view as it moves the fight's. The file is read
+  again when it changes.
+- **`--check-model FILE.json`** reads an effect file so (`read_as` `"effect"`, `effect` in the JSON:
+  its counts, frames and bones), and with the game plays it on the Cockroach in a fight, every frame
+  drawn (`drawn`: the frames, the bone, the build's time); exit 3 when RQ MOD refuses it.
+  **`--shot 3d --effect FILE.json`** draws it on the model picked (the Cockroach by default, in a
+  fight on `bgA_00_douk` by the fight's camera) at **`--frame N`** (its middle by default), with
+  **`--bone NAME`** for its places named `""` or **`--at X,Y,Z`** at a point. The 3D library's
+  `rb3d_view_effect`, `rb3d_view_effect_drop`, `rb3d_view_effect_range`, `rb3d_view_effect_frame`,
+  `rb3d_view_effect_seek` and `rb3d_view_bones`. Costs: nothing without an effect; the Lab's effects
+  read and checked in under a millisecond, built in 0.1 to 0.8 ms when the model loads.
 
 ## 1.4.1 (not released)
 

@@ -143,7 +143,7 @@ if have_3d
          'src/core/3d/collision.c', 'src/core/3d/reign.c', 'src/core/3d/renderer.c',
          'src/core/3d/particle.c', 'src/core/3d/s3de.c', 'src/core/3d/rq_textures.c',
          'src/core/3d/rq_glb.c', 'src/core/3d/rb3d_roundtrip.c', 'src/core/3d/rq_layout.c',
-         'src/core/3d/rb3d_layout.c', 'src/core/3d/rb3d_room.c'] + rb3d_shaders,
+         'src/core/3d/rb3d_layout.c', 'src/core/3d/rb3d_room.c', 'src/core/3d/rq_effect.c'] + rb3d_shaders,
         # -Wno-maybe-uninitialized: the later engines' effects (s3de.c) set vectors in a switch.
         c_args : c_warnings + ['-Wno-maybe-uninitialized'],
         # cgltf (MIT, third_party/cgltf): a mod's glTF model, read as RQ MOD reads it (rq_glb.c).
@@ -166,7 +166,7 @@ build_note = get_option('build_note')
 
 browser_src = ['src/main.c', 'src/ui.c', 'src/win.c', 'src/check.c', 'src/export.c',
      'src/tab_pictures.c', 'src/tab_flash.c', 'src/tab_audio.c', 'src/tab_names.c', 'src/tab_3d.c',
-     'src/mod_model.c', rq_lua_lines_c]
+     'src/mod_model.c', 'src/mod_effect.c', rq_lua_lines_c]
 # The exe's icon (res/rance-browser.ico, from res/rance-browser.png).
 if host_machine.system() == 'windows'
     browser_src += import('windows').compile_resources('res/rance-browser.rc',

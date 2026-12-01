@@ -70,6 +70,22 @@ bool tab3d_file_shot(const char *path, int base, float scale, int room, char *er
 	snprintf(err, n, "this build has no 3D view");
 	return false;
 }
+bool tab3d_open_effect(const char *path)
+{
+	ui_status("This build has no 3D view: %s does not open", path);
+	return false;
+}
+bool tab3d_effect_shot(const char *path, int frame, bool frame_given, const char *bone, const float *at, char *err,
+                       size_t n)
+{
+	(void)path;
+	(void)frame;
+	(void)frame_given;
+	(void)bone;
+	(void)at;
+	snprintf(err, n, "this build has no 3D view");
+	return false;
+}
 
 #else
 
@@ -86,6 +102,7 @@ bool tab3d_file_shot(const char *path, int base, float scale, int room, char *er
 #define SEL_FILE (-2)
 #define SEL_NEW (-3)
 #define SEL_AGAIN (-4)
+#define FX_NONE (-1000)      /* no model: an effect's model not yet known */
 #define DEFAULT_BASE 100122       /* a file's base by default: the Cockroach, the first monster met */
 #define DEFAULT_FIGHT "bgA_00_douk"   /* the fight background a file first stands on */
 
@@ -191,10 +208,26 @@ static struct {
 	struct rb3d_layout_result side;   /* the layout built: its room in v2 */
 	struct rb3d_room_read side_read;
 	char *side_json;           /* the layout's text */
+	/* an effect file of a mod's own played on the model shown (tab3d_open_effect) */
+	struct mod_effect fx;      /* its path NULL: none open */
+	char fx_err[700];          /* why it does not play on the model shown */
+	int fx_failed;             /* the model (loaded) it could not be built on, so it is not tried each frame */
+	char *fx_bone;             /* the bone its "" places are on (UTF-8), or NULL: the model's place */
+	bool fx_at;                /* at a point, not on the model */
+	float fx_point[3];
+	bool fx_loop;              /* played again after its end */
+	double fx_ended;           /* the clock when it ended, or -1 */
+	bool fx_shot;              /* --shot 3d --effect: on fx_frame */
+	int fx_frame;
+	double fx_next_look;
+	unsigned long long fx_seen;
+	char **fx_bones;           /* the shown model's bones (UTF-8) */
+	int fx_nbones, fx_bones_for;
+	bool fx_bones_ok;
 } T = { .kind = -1, .dirty = true, .sel = -1, .loaded = -1, .entry = -1, .want_entry = -1, .cur = -1, .fight = -1,
         .playing = true, .why_row = -1, .base = DEFAULT_BASE, .beside = true, .fscale = 1, .room_mode = -1,
         .figure = true, .side_pick = -1, .side_props = true, .side_for = -1, .crowd = true, .crowd_model = DEFAULT_BASE,
-        .game_color = true };
+        .game_color = true, .fx_failed = FX_NONE, .fx_loop = true, .fx_ended = -1, .fx_bones_for = FX_NONE };
 
 static int model_index(int model);
 static void base_label(int model, char *out, size_t n);
@@ -1038,8 +1071,11 @@ static void view_look(const struct rb3d_draw *d)
 }
 
 /* Draws the frame; false (the model dropped, err saying why) when the drawing failed. */
+static void fx_before_draw(void);
+
 static bool draw(const struct rb3d_draw *d)
 {
+	fx_before_draw();
 	view_look(d);
 	char err[512] = "";
 	if (rb3d_view_draw(T.v, (uint64_t)T.clock, d, err, sizeof err)) {
@@ -3126,6 +3162,8 @@ static void right_background(void)
 	}
 }
 
+static void fx_panel(void);
+
 static void right_file(void)
 {
 	const struct mod_model *f = &T.file;
@@ -3207,6 +3245,8 @@ static void right_file(void)
 		mod_model_figure_line(f, line, sizeof line);
 		ui_lua_line("file-figure", line);
 	}
+	if (G.rq && f->glb && !f->room && !f->background && !f->layout && !f->game_folder)
+		fx_panel();
 	file_buttons();
 }
 
@@ -3298,8 +3338,303 @@ static void side_panel(const struct rb3d_model *m)
 		             "rq.dungeon.room's layout. It holds cells and names, none of the game's pictures.");
 }
 
+
+/* ---- an effect file of a mod's own (rq.battle.effect), played on the model shown ---- */
+
+static void fx_forget_bones(void)
+{
+	for (int i = 0; i < T.fx_nbones; i++)
+		free(T.fx_bones[i]);
+	free(T.fx_bones);
+	T.fx_bones = NULL;
+	T.fx_nbones = 0;
+	T.fx_bones_for = FX_NONE;
+}
+
+/* The shown model's bones, read once for each model loaded. */
+static void fx_read_bones(void)
+{
+	if (T.fx_bones_for == T.loaded && T.fx_bones_ok == T.ok)
+		return;
+	fx_forget_bones();
+	if (T.v && T.ok)
+		T.fx_nbones = rb3d_view_bones(T.v, &T.fx_bones);
+	T.fx_bones_for = T.loaded;
+	T.fx_bones_ok = T.ok;
+}
+
+static bool fx_model_has(const char *bone)
+{
+	for (int i = 0; i < T.fx_nbones; i++)
+		if (!strcmp(T.fx_bones[i], bone))
+			return true;
+	return false;
+}
+
+/* Played again from its start on the model as it is now (a bone or a point changed). */
+static void fx_again(void)
+{
+	if (T.v)
+		rb3d_view_effect_drop(T.v);
+	T.fx_failed = FX_NONE;
+	T.fx_ended = -1;
+}
+
+/* Before each draw: the effect put on the model once it is loaded (and after each load, which takes it
+ * away), and played again a moment after its end. */
+static void fx_before_draw(void)
+{
+	if (!T.fx.path || !T.fx.e || !T.v || !T.ok)
+		return;
+	int first, last;
+	if (!rb3d_view_effect_range(T.v, &first, &last)) {
+		if (T.fx_failed == T.loaded)
+			return;
+		char err[700] = "";
+		if (!rb3d_view_effect(T.v, T.fx.e, T.fx_at ? NULL : T.fx_bone, T.fx_at ? T.fx_point : NULL, err, sizeof err)) {
+			snprintf(T.fx_err, sizeof T.fx_err, "%s", err[0] ? err : "it could not be built");
+			T.fx_failed = T.loaded;
+			return;
+		}
+		T.fx_err[0] = 0;
+		T.fx_ended = -1;
+		if (T.shot && T.fx_shot)
+			rb3d_view_effect_seek(T.v, (float)T.fx_frame);
+		return;
+	}
+	if (T.shot || !T.fx_loop || !T.playing)
+		return;
+	if (rb3d_view_effect_frame(T.v) >= 0) {
+		T.fx_ended = -1;
+		return;
+	}
+	if (T.fx_ended < 0) {
+		T.fx_ended = T.clock;
+	} else if (T.clock - T.fx_ended > 700) {
+		/* a moment's pause after its end, then from its start */
+		rb3d_view_effect_seek(T.v, (float)first);
+		T.fx_ended = -1;
+	}
+}
+
+/* Reads the effect file at path in the place of the one open (the same file keeps its bone and point).
+ * False with why when it does not read at all. */
+static bool fx_open(const char *path, char *why, size_t n)
+{
+	struct mod_effect m;
+	if (!mod_effect_open(path, &m, why, n))
+		return false;
+	bool again = T.fx.path && !strcmp(T.fx.path, m.path);
+	if (T.v)
+		rb3d_view_effect_drop(T.v);
+	mod_effect_free(&T.fx);
+	T.fx = m;
+	if (!again) {
+		free(T.fx_bone);
+		T.fx_bone = NULL;
+		T.fx_at = false;
+	}
+	T.fx_failed = FX_NONE;
+	T.fx_ended = -1;
+	T.fx_err[0] = 0;
+	T.fx_seen = 0;
+	T.playing = true;
+	if (igGetCurrentContext()) /* none yet for --shot, read before the window opens */
+		T.last = igGetTime();
+	return true;
+}
+
+static void fx_close(void)
+{
+	if (T.v)
+		rb3d_view_effect_drop(T.v);
+	mod_effect_free(&T.fx);
+	free(T.fx_bone);
+	T.fx_bone = NULL;
+	T.fx_err[0] = 0;
+}
+
+static void fx_reread(bool changed)
+{
+	char why[1200], *path = xstrdup(T.fx.path);
+	if (fx_open(path, why, sizeof why))
+		ui_status(changed ? "%s changed: read again" : "Read %s again", T.fx.name);
+	else
+		ui_status("%s", why);
+	free(path);
+}
+
+/* The effect's file, looked at twice a second: read again when a change is still there at the next
+ * look. */
+static void fx_look_at_file(void)
+{
+	if (!T.fx.path || T.shot)
+		return;
+	double now = igGetTime();
+	if (now < T.fx_next_look)
+		return;
+	T.fx_next_look = now + 0.5;
+	unsigned long long s = win_file_stamp(T.fx.path);
+	if (!s || s == T.fx.stamp) {
+		T.fx_seen = 0;
+		return;
+	}
+	if (s != T.fx_seen) {
+		T.fx_seen = s;
+		return;
+	}
+	fx_reread(true);
+}
+
+static bool fx_names(const char *bone)
+{
+	for (int i = 0; i < T.fx.bones; i++)
+		if (!strcmp(mod_effect_bone(&T.fx, i), bone))
+			return true;
+	return false;
+}
+
+static void fx_buttons(void)
+{
+	if (igButton("Read the effect again", v2(-1, 0)))
+		fx_reread(false);
+	if (igIsItemHovered(0))
+		igSetTooltip("The tab reads it again by itself when the file changes; its pictures and models when it is\n"
+		             "read again");
+	if (igButton("Close the effect", v2(-1, 0)))
+		fx_close();
+}
+
+/* The side panel's part for an effect: opening one, what it has, its frame, its place and its lines. */
+static void fx_panel(void)
+{
+	igSeparatorText("An effect of a mod's own");
+	if (!T.fx.path) {
+		dim("A 3D effect of a mod's own (rq.battle.effect's file, a .json) plays on this model as a fight plays it.");
+		if (igButton("Open an effect file (.json)...", v2(-1, 0))) {
+			char path[2048];
+			if (win_pick_open("Open an effect of a mod's own", "Effect files (.json)", "*.json", path, sizeof path))
+				tab3d_open_effect(path);
+		}
+		if (igIsItemHovered(0))
+			igSetTooltip("A JSON file of pictures facing the camera, models and shakes of the camera, read and checked\n"
+			             "as RQ MOD reads one, played on the model frame by frame and read again each time the file\n"
+			             "changes. A file dropped on the window opens too.");
+		return;
+	}
+	const struct mod_effect *f = &T.fx;
+	fact("File", "%s", f->rel);
+	fact("Size", "%.1f KB, read and checked in %.1f ms", f->bytes / 1024.0, f->ms);
+	for (int i = 0; i < f->nproblems; i++) {
+		if (f->problems[i].error)
+			red_text("%s", f->problems[i].text);
+		else
+			dim("%s", f->problems[i].text);
+	}
+	if (!f->e) {
+		red_text("RQ MOD refuses it: rq.battle.effect raises an error that names the first of these.");
+		fx_buttons();
+		return;
+	}
+	fact("Objects", "%d: %d %s, %d %s, %d %s", f->objects, f->billboards, plural(f->billboards, "billboard", "billboards"),
+	     f->models, plural(f->models, "model", "models"), f->shakes, plural(f->shakes, "shake", "shakes"));
+	fact("Particles", "%d", f->particles);
+	fact("Its files", "%d %s and %d %s, %.0f KB", f->pictures, plural(f->pictures, "picture", "pictures"),
+	     f->model_files, plural(f->model_files, "model", "models"), f->files_bytes / 1024.0);
+	fact("Frames", "%d to %d, %.2f s at 30 a second", f->first, f->last, (f->last - f->first) / 30.0);
+	if (T.fx_err[0])
+		red_text("It does not play here: %s", T.fx_err);
+	int first, last;
+	if (T.v && rb3d_view_effect_range(T.v, &first, &last)) {
+		float fr = rb3d_view_effect_frame(T.v);
+		float shown = fr >= 0 ? fr : (float)last;
+		igSetNextItemWidth(-1);
+		if (igSliderFloat("##fxframe", &shown, (float)first, (float)last, "Frame %.1f", ImGuiSliderFlags_AlwaysClamp)) {
+			rb3d_view_effect_seek(T.v, shown);
+			T.playing = false;
+		}
+		if (igIsItemHovered(0))
+			igSetTooltip("Its frame, 30 a second at the game's speed: drag to see each (the model's motion stops with it)");
+		if (igButton(T.playing ? "Pause" : "Play", v2(S(80), 0))) {
+			T.playing = !T.playing;
+			T.last = igGetTime();
+		}
+		igSameLine(0, S(8));
+		if (igButton("From its start", v2(S(120), 0))) {
+			rb3d_view_effect_seek(T.v, (float)first);
+			T.fx_ended = -1;
+			T.playing = true;
+			T.last = igGetTime();
+		}
+		igSameLine(0, S(8));
+		igCheckbox("Again", &T.fx_loop);
+		if (igIsItemHovered(0))
+			igSetTooltip("Played again a moment after its end; in a fight it plays once");
+	}
+	if (igCheckbox("At a point, not on the model", &T.fx_at))
+		fx_again();
+	if (igIsItemHovered(0))
+		igSetTooltip("rq.battle.play_effect's at in the place of on: its places named target are the point");
+	fx_read_bones();
+	if (T.fx_at) {
+		igTextDisabled("The point");
+		igSameLine(S(100), -1);
+		igSetNextItemWidth(-1);
+		if (igDragFloat3("##fxat", T.fx_point, 0.01f, -100.f, 100.f, "%.2f", ImGuiSliderFlags_AlwaysClamp))
+			fx_again();
+		if (igIsItemHovered(0))
+			igSetTooltip("In metres: x to the view's right, y up, z away from the camera. In a fight the middle front\n"
+			             "place stands at 0, 0, 0, the others 1 m to its sides and the back two 1 m further away.");
+	} else {
+		const char *cur = T.fx_bone ? T.fx_bone : "None: at the model's place";
+		igTextDisabled("Its bone");
+		igSameLine(S(100), -1);
+		igSetNextItemWidth(-1);
+		if (igBeginCombo("##fxbone", cur, ImGuiComboFlags_HeightLarge)) {
+			if (igSelectable_Bool("None: at the model's place", !T.fx_bone, 0, v2(0, 0)) && T.fx_bone) {
+				free(T.fx_bone);
+				T.fx_bone = NULL;
+				fx_again();
+			}
+			for (int i = 0; i < T.fx_nbones; i++) {
+				char lab[400];
+				snprintf(lab, sizeof lab, "%s%s", T.fx_bones[i], fx_names(T.fx_bones[i]) ? "  (named by the file)" : "");
+				igPushID_Int(i);
+				bool sel = T.fx_bone && !strcmp(T.fx_bone, T.fx_bones[i]);
+				if (igSelectable_Bool(lab, sel, 0, v2(0, 0)) && !sel) {
+					free(T.fx_bone);
+					T.fx_bone = xstrdup(T.fx_bones[i]);
+					fx_again();
+				}
+				igPopID();
+			}
+			igEndCombo();
+		}
+		if (igIsItemHovered(0))
+			igSetTooltip("rq.battle.play_effect's bone: the bone of the monster its places named \"\" are on\n"
+			             "({ \"bone\": \"\" }); none puts them at the monster's place");
+		if (!f->play_bone)
+			dim("No place of the file names the bone \"\": the bone picked here moves nothing.");
+		if (!T.fx_nbones)
+			dim("This model has no bones: places on a bone are drawn at its place, as in the game.");
+	}
+	for (int i = 0; i < f->bones && T.fx_nbones; i++) {
+		const char *b = mod_effect_bone(f, i);
+		if (!fx_model_has(b))
+			dim("This model has no bone %s: those places are drawn at its place, as in the game.", b);
+	}
+	char def[900], play[900];
+	mod_effect_lines(f, T.fx_at ? NULL : T.fx_bone, T.fx_at ? T.fx_point : NULL, def, sizeof def, play, sizeof play);
+	dim("In the mod's init.lua, the file in its effects folder:");
+	ui_lua_line("fx-def", def);
+	dim("In a fight, on the enemy at a place (1 to 5), from a job (rq.spawn) to wait for it:");
+	ui_lua_line("fx-play", play);
+	fx_buttons();
+}
+
 static void right(void)
 {
+	fx_look_at_file();
 	if (T.sel == SEL_FILE) {
 		right_file();
 		return;
@@ -3347,6 +3682,8 @@ static void right(void)
 	}
 	if (G.rq)
 		lua_lines(m);
+	if (G.rq && m->kind == RB3D_CHARA)
+		fx_panel();
 	if (T.ok && T.loaded == T.sel && side_room(m))
 		side_panel(m);
 	if (T.ok && T.loaded == T.sel) {
@@ -3405,16 +3742,18 @@ static int pos_of(int i)
 /* The button that opens a model file, and the file open as the list's first row. */
 static void file_row(void)
 {
-	if (igButton("Open a model or room file (.glb, .gltf, .json)...", v2(-1, 0))) {
+	if (igButton("Open a model, room or effect file...", v2(-1, 0))) {
 		char path[2048];
-		if (win_pick_open("Open a model or a room of a mod's own", "glTF models and room layouts (.glb, .gltf, .json)",
-		                  "*.glb;*.gltf;*.json", path, sizeof path))
+		if (win_pick_open("Open a model, a room or an effect of a mod's own",
+		                  "glTF models, room layouts and effects (.glb, .gltf, .json)", "*.glb;*.gltf;*.json", path,
+		                  sizeof path))
 			tab3d_open_file(path);
 	}
 	if (igIsItemHovered(0))
 		igSetTooltip("A model or a room made for a mod (a room's layout of cells too, a .json), read and checked as\n"
-		             "RQ MOD reads one, drawn as the game draws it and read again each time the file changes. A file\n"
-		             "dropped on the window opens too.");
+		             "RQ MOD reads one, drawn as the game draws it and read again each time the file changes; an\n"
+		             "effect file (a .json of objects) plays on the monster shown. A file dropped on the window\n"
+		             "opens too.");
 	if (!T.file.path)
 		return;
 	float rh = igGetTextLineHeightWithSpacing() * 2;
@@ -3845,9 +4184,76 @@ bool tab3d_shot(const struct shot3d *s, char *err, size_t n)
 	return true;
 }
 
+bool tab3d_open_effect(const char *path)
+{
+	init();
+	char why[1200];
+	if (!G.h.red || !T.l.n) {
+		ui_status("%s has no 3D models: an effect file plays in Rance Quest Magnum's fights", G.title);
+		return false;
+	}
+	load_prefs();
+	if (!fx_open(path, why, sizeof why)) {
+		ui_status("%s", why);
+		return false;
+	}
+	UI.want_tab = TAB_3D;
+	/* on a monster in a fight, as a fight plays it: the Cockroach on the Cave's background when the
+	 * model shown is no monster */
+	bool monster = T.sel == SEL_FILE ? !T.file.room && !T.file.background && !T.file.layout
+	             : T.sel >= 0 && T.l.m[T.sel].kind == RB3D_CHARA;
+	if (!monster)
+		tab3d_select_name("gokiburi");
+	if (T.fight < 0) {
+		int bg = rb3d_list_find(&T.l, RB3D_BG, DEFAULT_FIGHT);
+		if (bg >= 0) {
+			T.fight = bg;
+			T.fight_cam[0] = true;
+			if (T.loaded == T.sel && T.sel >= 0 && T.v)
+				apply_fight();
+		}
+	}
+	if (T.fx.e)
+		ui_status("Opened the effect %s", T.fx.name);
+	else
+		ui_status("RQ MOD refuses %s: why is on the right", T.fx.name);
+	return true;
+}
+
+bool tab3d_effect_shot(const char *path, int frame, bool frame_given, const char *bone, const float *at, char *err,
+                       size_t n)
+{
+	init();
+	if (!fx_open(path, err, n))
+		return false;
+	if (!T.fx.e) {
+		const char *first = "";
+		for (int i = 0; i < T.fx.nproblems && !first[0]; i++)
+			if (T.fx.problems[i].error)
+				first = T.fx.problems[i].text;
+		snprintf(err, n, "RQ MOD refuses %s: %s", T.fx.name, first);
+		return false;
+	}
+	if (bone)
+		T.fx_bone = xstrdup(bone);
+	if (at) {
+		T.fx_at = true;
+		memcpy(T.fx_point, at, sizeof T.fx_point);
+	}
+	T.fx_shot = true;
+	T.fx_frame = frame_given ? frame : T.fx.first + (T.fx.last - T.fx.first) / 2;
+	if (T.fx_frame < T.fx.first || T.fx_frame > T.fx.last) {
+		snprintf(err, n, "--frame %d: %s plays frames %d to %d", frame, T.fx.name, T.fx.first, T.fx.last);
+		return false;
+	}
+	return true;
+}
+
 bool tab3d_open_file(const char *path)
 {
 	char why[1200];
+	if (mod_effect_is_effect(path))
+		return tab3d_open_effect(path);
 	if (!open_file(path, why, sizeof why)) {
 		ui_status("%s", why);
 		return false;

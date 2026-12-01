@@ -106,6 +106,16 @@
 #define LUA_BG_MODE         ", mode = \"%s\"%s"
 /* rq.BackgroundColor: how much a colour laid at "normal" covers */
 #define LUA_BG_ALPHA        ", alpha = %d"
+/* rq.battle.effect(def): a 3D effect of a mod's own from its effect file (JSON) in the mod's folder */
+#define LUA_BATTLE_EFFECT   "rq.battle.effect({ id = \"mymod:%s\", file = \"effects/%s\" })"
+/* rq.battle.play_effect(id, opts): the effect played in a fight on the enemy at a place (opts:
+ * rq.EffectPlay; the key after on: LUA_FX_BONE) */
+#define LUA_PLAY_EFFECT_ON  "rq.battle.play_effect(\"mymod:%s\", { on = %d%s })"
+/* rq.EffectPlay: the bone the effect's places named "" are on */
+#define LUA_FX_BONE         ", bone = \"%s\""
+/* rq.battle.play_effect(id, opts): the effect played in a fight at a point, in metres (opts:
+ * rq.EffectPlay) */
+#define LUA_PLAY_EFFECT_AT  "rq.battle.play_effect(\"mymod:%s\", { at = { %s, %s, %s } })"
 /* rq.battle.start(opts): a fight of the game's on a mod's background, by its id */
 #define LUA_BATTLE_ON_BG    "rq.battle.start({ enemies = { 0, rq.ids.monster.COCKROACH, 0 }, background = \"mymod:%s\" })"
 /* rq.RoomDef: the cell the party starts on, where the file has no empty named start (start:

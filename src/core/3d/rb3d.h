@@ -310,6 +310,24 @@ void rb3d_view_set_frame(struct rb3d_view *v, float frame);
 float rb3d_view_frame(const struct rb3d_view *v);      /* the frame the last draw showed */
 bool rb3d_view_stopped(const struct rb3d_view *v);     /* a motion that does not go round met its end */
 
+/* An effect file of a mod's own (rq.battle.effect, read by rq_effect_read) played on the view's model
+ * as RQ MOD plays one: built into the plugin's effect cache (its pictures and models), its instance
+ * targeting the model (its places on the model and its bones; bone: the bone its "" places name), or
+ * the point at (x to the view's right, y up, z away from the camera) when at is given. It runs from
+ * its first frame to its last with the view's clock, then stays at its end; the model loaded again
+ * takes it away (play it again then). The effect is copied in: e may be freed after. */
+struct rq_effect;
+bool rb3d_view_effect(struct rb3d_view *v, const struct rq_effect *e, const char *bone, const float at[3], char *err,
+                      size_t n);
+void rb3d_view_effect_drop(struct rb3d_view *v);
+bool rb3d_view_effect_range(const struct rb3d_view *v, int *first, int *last);
+float rb3d_view_effect_frame(const struct rb3d_view *v);   /* its frame, -1 when none plays or it has ended */
+/* Puts it on a frame (from its first to its last), shown as it is by the next draw, whose clock moves
+ * it on from there; an ended one plays again. */
+void rb3d_view_effect_seek(struct rb3d_view *v, float frame);
+/* The model's bones by their names in UTF-8 (each and the list freed by the caller), in its order. */
+int rb3d_view_bones(const struct rb3d_view *v, char ***out);
+
 /* What a draw shows. */
 enum { RB3D_BACK_BLACK, RB3D_BACK_WHITE, RB3D_BACK_ALPHA };
 struct rb3d_draw {

@@ -34,6 +34,9 @@ same src/core/3d/rq_glb.h src/3d/rq_glb.h
 # A room built from a layout of cells (rq.dungeon.room's layout): RQ Map Editor's and the room view's
 same src/core/3d/rq_layout.c src/3d/rq_layout.c
 same src/core/3d/rq_layout.h src/3d/rq_layout.h
+# An effect file of a mod's own (rq.battle.effect), read into the engine's particle effects
+same src/core/3d/rq_effect.c src/3d/rq_effect.c
+same src/core/3d/rq_effect.h src/3d/rq_effect.h
 same src/core/3d/s3de.c src/3d/s3de.c
 skip src/3d/debug.c
 skip src/3d/save.c

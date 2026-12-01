@@ -14,12 +14,14 @@
  *                 [--model FILE.glb --background [--monster N|none] [--light X,Y,Z[,R,G,B]] [--ambient R,G,B]
  *                  [--fog NEAR,FAR,R,G,B] [--color R,G,B[,MODE[,ALPHA]]] [--no-places]]
  *                                            draw one tab offscreen and save it (the guides' pictures)
+ *                 [--effect FILE.json [--bone NAME | --at X,Y,Z]]
  *   rance-browser --check-model FILE [--game DIR] [--animations-for MODEL | --room | --background]
  *                 [--out FILE.json]
  *                                            a model file of a mod's own checked as RQ MOD reads it
  *                                            (exit 3 when RQ MOD refuses it), drawn with the game;
  *                                            --animations-for: an animations file for a game model;
- *                                            --room: a room's file; --background: a fight background's
+ *                                            --room: a room's file; --background: a fight background's;
+ *                                            an effect file (a .json of objects) as rq.battle.effect's
  *   rance-browser --export OUT.glb --select NAME [--texture NAME=FILE.png[,...]]... [--colors ...]...
  *   rance-browser --export DIR (--select NAME | --kind KIND | --all)
  *                                            3D models as glTF files, a folder's with export.json
@@ -39,6 +41,7 @@
  * The game folder: --game, else the folder above the program's own (RQ MOD puts it in the game's
  * xsystem4 folder), else the program's own folder, else the last one used, else a picker. */
 #include <stdio.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -105,6 +108,10 @@ static struct {
 	int monster;               /* --monster N|none: on a fight background's places (0: the Cockroach, -1: none) */
 	const char *light, *ambient, *fog, *color;   /* --light, --ambient, --fog, --color: a background file's look */
 	bool no_places;            /* --no-places: a background file's places not marked */
+	const char *effect;        /* --effect FILE.json: --shot 3d's effect file of a mod's own on the model */
+	const char *bone;          /* --bone NAME: the bone its "" places are on */
+	bool at_given;             /* --at X,Y,Z: played at the point instead */
+	float at[3];
 } A = { .shot_tab = -1, .select = -1, .w = 1440, .h = 860 };
 
 /* A model file of a mod's own, or a room's layout of cells, by its name's end. */
@@ -141,6 +148,9 @@ static void usage(void)
 	       "      --background: the file as a fight background's, as RQ MOD reads one for rq.battle.background:\n"
 	       "      what the fight's camera sees, a floor under each of the monsters' five places, the Lua line;\n"
 	       "      with the game, drawn by the fight's camera, then with the Cockroach on each place\n"
+	       "      An effect file (a .json whose top level has objects) is read as rq.battle.effect reads one:\n"
+	       "      its problems, what it has, the bones it names and the Lua lines; with the game, played on\n"
+	       "      the Cockroach in a fight, every frame drawn (exit 3 when RQ MOD refuses it)\n"
 	       "  " APP_EXE " --shot TAB FILE.png [--game DIR] [--select N|NAME] [--grid] [--frame N] [--file PATH]\n"
 	       "            [--motion NAME] [--fight BG] [--fight-camera] [--walk] [--bones] [--size WxH] [--scale F]\n"
 	       "      TAB: cgs, flash, music, sounds, voices, 3d, textures, pictures, dungeons or names\n"
@@ -177,6 +187,10 @@ static void usage(void)
 	       "      colour as its Lua line gives them: --light X,Y,Z[,R,G,B] (the way, then its colour),\n"
 	       "      --ambient R,G,B, --fog NEAR,FAR,R,G,B, --color R,G,B[,MODE[,ALPHA]] (MODE multiply, add or\n"
 	       "      normal, with its ALPHA); --no-places: the places not marked\n"
+	       "      --effect FILE.json: an effect file of a mod's own (rq.battle.effect) played on the model\n"
+	       "      picked (default the Cockroach, gokiburi, in a fight on bgA_00_douk by the fight's camera),\n"
+	       "      --frame N its frame (default its middle); --bone NAME: the bone its places named \"\" are\n"
+	       "      on; --at X,Y,Z: played at that point (metres: x right, y up, z away from the camera)\n"
 	       "  " APP_EXE " --layout-of OUT.json --select NAME [--skin NAME] [--no-props] [--game DIR]\n"
 	       "  " APP_EXE " --layout-of DIR --all [--skin NAME] [--no-props] [--game DIR]\n"
 	       "      a stock room of one of RQ MOD's skins read as a layout of cells (rq.dungeon.room's layout):\n"
@@ -384,6 +398,19 @@ static void parse_args(int argc, char **argv)
 			}
 		} else if (!strcmp(a, "--no-places")) {
 			A.no_places = true;
+		} else if (!strcmp(a, "--effect") && i + 1 < argc) {
+			A.effect = argv[++i];
+		} else if (!strcmp(a, "--bone") && i + 1 < argc) {
+			A.bone = argv[++i];
+		} else if (!strcmp(a, "--at") && i + 1 < argc) {
+			const char *v = argv[++i];
+			if (sscanf(v, "%f,%f,%f", &A.at[0], &A.at[1], &A.at[2]) != 3 || fabsf(A.at[0]) > 100 ||
+			    fabsf(A.at[1]) > 100 || fabsf(A.at[2]) > 100) {
+				win_attach_console();
+				fprintf(stderr, APP_EXE ": --at takes a point X,Y,Z in metres, each -100 to 100: %s\n", v);
+				exit(2);
+			}
+			A.at_given = true;
 		} else if (!strcmp(a, "--light") && i + 1 < argc) {
 			A.light = argv[++i];
 		} else if (!strcmp(a, "--ambient") && i + 1 < argc) {
@@ -745,7 +772,8 @@ int main(int argc, char **argv)
 	    ((A.base_given || A.model_scale) && !(A.model && shot3d)) || (A.model && A.shot_path && !shot3d) ||
 	    (A.model && shot3d && (A.select >= 0 || A.select_name)) || (A.model && (A.export_out || A.roundtrip_out || A.tex_out)) ||
 	    (A.background && !(A.check_model || (A.model && shot3d))) || (A.background && (A.room || A.layout || A.moves_for)) ||
-	    (A.monster && !shot3d) ||
+	    (A.monster && !shot3d) || (A.effect && (!shot3d || A.model)) || ((A.bone || A.at_given) && !A.effect) ||
+	    (A.bone && A.at_given) ||
 	    ((A.light || A.ambient || A.fog || A.color || A.no_places) && !(A.model && shot3d && A.background))) {
 		usage();
 		return 2;
@@ -755,9 +783,14 @@ int main(int argc, char **argv)
 	if (A.decode_in)
 		return run_decode(A.decode_in, A.decode_out, A.decode_libsys4);
 
+	/* an effect file, by what it holds (no other way to read a .json given) */
+	bool effect_check = A.check_model && !A.moves_for && !A.room && !A.layout && !A.background && !A.export_room &&
+	                    mod_effect_is_effect(A.check_model);
 	char dir[1024] = "";
 	if (!find_game(dir, sizeof dir)) {
 		/* a model file is checked without a game too: then not drawn */
+		if (effect_check)
+			return run_check_effect(NULL, A.check_model, A.out);
 		if (A.check_model)
 			return run_check_model(NULL, A.check_model, A.out, A.moves_for,
 			                       A.background ? 3 : A.layout ? 2 : A.room ? 1 : 0, A.export_room);
@@ -767,6 +800,8 @@ int main(int argc, char **argv)
 			fprintf(stderr, APP_EXE ": no game folder (use --game DIR)\n");
 		return 1;
 	}
+	if (effect_check)
+		return run_check_effect(dir, A.check_model, A.out);
 	if (A.check_model)
 		return run_check_model(dir, A.check_model, A.out, A.moves_for, A.background ? 3 : A.layout ? 2 : A.room ? 1 : 0,
 		                       A.export_room);
@@ -895,10 +930,26 @@ int main(int argc, char **argv)
 		} else if (!A.select_name) {
 			tab3d_select(A.select);
 		}
+		/* an effect: on the Cockroach in a fight on the Cave's background unless given, --frame its own */
+		if (A.effect && !A.select_name && A.select < 0)
+			tab3d_select_name("gokiburi");
+		if (A.effect && !A.fight) {
+			A.fight = "bgA_00_douk";
+			A.fight_camera = true;
+		}
+		int frame = A.frame;
+		bool frame_given = A.frame_given;
+		if (A.effect)
+			A.frame_given = false;
 		struct shot3d s = { A.motion, A.frame, A.frame_given, A.fight, A.fight_camera, A.walk, A.bones, A.tries, A.ntries,
 		                    A.room || A.layout, A.map_camera, A.skin, A.monster, A.light, A.ambient, A.fog, A.color,
 		                    A.no_places };
 		if (!tab3d_shot(&s, why, sizeof why)) {
+			fprintf(stderr, APP_EXE ": %s\n", why);
+			return 1;
+		}
+		if (A.effect && !tab3d_effect_shot(A.effect, frame, frame_given, A.bone, A.at_given ? A.at : NULL, why,
+		                                   sizeof why)) {
 			fprintf(stderr, APP_EXE ": %s\n", why);
 			return 1;
 		}

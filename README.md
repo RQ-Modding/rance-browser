@@ -39,7 +39,7 @@ Each tab appears when the game has that kind of file.
 | --- | --- | --- |
 | **CGs** | Every picture of the CG archive by its number: characters, scenes, backgrounds, the interface, effects. A grid or one at a time, with zoom. | `<game>CG.afa`, or `<game>GA.ald` to `<game>GZ.ald` |
 | **Flash** | The game's Flash animations (Rance Quest's battle effects, marks and cut-ins), played as the game plays them, with what the game makes of each file and the pictures and sounds inside it. A `.swf` or `.aff` from disk too. | `<game>AFF.afa` |
-| **3D models** | Rance Quest's 3D models (its monsters and figures, rooms, fight backgrounds and props), drawn as the game draws them, with their motions; a monster on one of the game's fight backgrounds with its shadow. Each one exports as a glTF file (`.glb`). A model of a mod's own (`.glb`, `.gltf`) opens there too, drawn and checked as RQ MOD reads it. | `Data\ReignData.red` |
+| **3D models** | Rance Quest's 3D models (its monsters and figures, rooms, fight backgrounds and props), drawn as the game draws them, with their motions; a monster on one of the game's fight backgrounds with its shadow. Each one exports as a glTF file (`.glb`). A model of a mod's own (`.glb`, `.gltf`) opens there too, drawn and checked as RQ MOD reads it, and an effect file of a mod's own plays on a monster in a fight. | `Data\ReignData.red` |
 | **Music** | The tracks, with a player that loops each one where the game does. | `<game>BA.ald` or `.afa`, with the `.bgi`; or `Sound.afa` with its table of tracks (Rance 03) |
 | **Sounds** | The sound effects. | `<game>WA.ald`, `WA.afa` or `Sound.afa` |
 | **Voices** | The voices, by number (Rance 03's). | `<game>Voice.afa` |
@@ -120,7 +120,7 @@ motion as an animation, a room's walk mesh as an object of its own, and what glT
 properties named `rq_*`. RQ MOD's guide
 [Game models in Blender](https://rq-modding.github.io/rq-modding-docs/guide/game-models) opens one.
 
-**Open a model or room file (.glb, .gltf, .json)...**, at the top of the list, or a file dropped on
+**Open a model, room or effect file...**, at the top of the list, or a file dropped on
 the window, shows a model of a mod's own as RQ MOD draws it: read by a copy of RQ MOD's reader and drawn by its
 renderer, with every animation of the file. On the right, what RQ MOD says of the file: each error in
 red (RQ MOD refuses the file, and says why and where) and each note in grey (it loads, with something
@@ -179,6 +179,13 @@ draws them in a fight, and the `rq.battle.background` line with them. The game's
 seen by the fight camera have their row's colour laid over the view, as the game lays it (**Its
 colour**), and the five monsters too.
 
+An effect file of a mod's own (RQ MOD's `rq.battle.effect`: a `.json` of objects, in a folder named
+`effects` or with `objects` at its top) opens the same way and plays on the monster shown in a fight,
+as RQ MOD plays it (on the Cockroach on the Cave's background when the model shown is no monster). On
+the right, what RQ MOD says of the file and what it holds, a slider over its frames with **Play**,
+**From its start** and **Again**, the bone its places named `""` are on or **At a point**, and the
+`rq.battle.effect` and `rq.battle.play_effect` lines.
+
 A game room that is one of the stock rooms RQ MOD's skins are measured on (`mapE_news01` and the
 Castle's nine others, each tileset's ten) has **In RQ MOD's skins** on the right: **Beside it, built
 by RQ MOD** reads its cells as a layout (its floor cells from its walk mesh, each cell's floor tile,
@@ -205,6 +212,7 @@ rance-browser --shot TAB FILE.png [--game DIR] [--select N|NAME] [--grid] [--fra
               [--skin NAME|own]
               [--model FILE --background] [--monster N|none] [--light X,Y,Z[,R,G,B]] [--ambient R,G,B]
               [--fog NEAR,FAR,R,G,B] [--color R,G,B[,MODE[,ALPHA]]] [--no-places]
+              [--effect FILE.json [--bone NAME | --at X,Y,Z]]
 rance-browser --layout-of OUT.json --select NAME [--skin NAME] [--no-props] [--game DIR]
 rance-browser --layout-of DIR --all [--skin NAME] [--no-props] [--game DIR]
 rance-browser --export OUT.glb --select NAME [--game DIR] [--texture NAME=FILE.png[,...]]...
@@ -250,6 +258,10 @@ rance-browser --recolor FILE.png OUT.rgba HUE[,SATURATION[,LIGHTNESS]]
   monsters' five places with a floor under it or not, the notes and the Lua line (`background` in the
   JSON); with the game found, it is drawn by the fight's camera, then with the Cockroach on each
   place. The exit code is 3 when RQ MOD would refuse it (when every point lies behind the camera).
+  An effect file (a `.json` whose top level has `objects`, or one in a folder named `effects`) is
+  read as RQ MOD reads one for `rq.battle.effect`: its errors and notes, what it holds, the bones it
+  names and the Lua lines (`effect` in the JSON); with the game found, it is played on the Cockroach
+  in a fight, every frame drawn. The exit code is 3 when RQ MOD would refuse it.
 - `--shot` draws one tab without a window and saves it: `cgs`, `flash`, `music`, `sounds`, `voices`,
   `3d`, `textures`, `pictures`, `dungeons` or `names`. In the Flash tab, `--select` also takes a file's name,
   `--frame` the frame to draw (from 1) and `--file` a file from disk. In the 3D tab, `--select` takes
@@ -277,7 +289,10 @@ rance-browser --recolor FILE.png OUT.rgba HUE[,SATURATION[,LIGHTNESS]]
   also with one of the game's backgrounds, `--select bgA_00_douk`), `--no-places` leaves the rings
   out, and `--light X,Y,Z[,R,G,B]`, `--ambient R,G,B`, `--fog NEAR,FAR,R,G,B` and `--color
   R,G,B[,MODE[,ALPHA]]` give its look as its Lua line does (`MODE` `multiply`, `add` or `normal`,
-  `ALPHA` with `normal`).
+  `ALPHA` with `normal`). `--effect FILE.json` plays an effect file of a mod's own on the model
+  picked (the Cockroach by default, in a fight on `bgA_00_douk` by the fight's camera) and draws it at
+  `--frame N` (its middle by default), its places named `""` on the bone `--bone NAME`, or at the point
+  `--at X,Y,Z` (metres: x to the right, y up, z away from the camera).
 - `--layout-of OUT.json --select NAME` writes a stock room of RQ MOD's skins (`mapE_news01`) as a
   layout of cells, as the 3D tab's **Save the layout** does: its floor cells, each cell's floor tile,
   its props and a start on the floor cell nearest the middle, in its own skin or the one `--skin`

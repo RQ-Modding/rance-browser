@@ -1303,6 +1303,7 @@ struct pae *rq_effect_pae(const struct rq_effect *e, struct archive *aar, const 
 	pae->path = xstrdup(path);
 	pae->textures = ht_create(16);
 	pae->nr_objects = e->nobjects;
+	pae->rq_places = true;
 	pae->objects = xcalloc(e->nobjects, sizeof *pae->objects);
 	for (int i = 0; i < e->nobjects; i++)
 		object_copy(&e->objects[i], &pae->objects[i]);

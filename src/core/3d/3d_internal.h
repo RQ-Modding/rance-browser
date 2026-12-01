@@ -380,6 +380,9 @@ struct pae {
 	struct hash_table *textures; // name -> struct billboard_texture*
 	int nr_objects;
 	struct pae_object *objects;
+	// RQ MOD: a mod's effect (rq_effect.c), whose bone places are the bone's place plus an offset
+	// in the fight's metres; the game's offsets are points of the model's rest pose the bone carries.
+	bool rq_places;
 };
 
 struct pae_object {

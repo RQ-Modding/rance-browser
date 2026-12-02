@@ -287,6 +287,53 @@ so, and the export's files kept whole through Blender.
   to 19 ms, a map's prop in 0.4 to 2.3, a room in 11 to 36, a fight background in 4 to 88, the row's
   at 160 by 160 in 39 to 66 ms; about 12 ms of them a frame, so a first scroll over rooms or
   backgrounds runs a few frames at 26 to 88 ms for about half a second.
+- **The game's code as tables.** The rance_core library's `code.c` reads the game's `.ain` with
+  libsys4 when the Data tab first opens and walks its code once, keeping each call of the game's
+  functions with the arguments it is given: the stack of values the code pushes followed instruction
+  by instruction by libsys4's table (a call taking its function's parameters, a reference two
+  slots), a constant pushed, converted (`ITOLI`, `ITOF`, `ITOB`, `FTOI`) or negated kept as the
+  number, a local the code has just given a number (`iis = 100;`) as that number until it changes or
+  a jump lands there (a declaration's first 0 aside), a local a block tests (`if (no == 348)`,
+  `SH_IF_LOC_NE_IMM`, `if (!x)`, a `switch` case up to the next case or the switch's end) as the
+  block's number inside it, a value the code works out as `(code)`, never a wrong number; and each
+  number or text a function returns inside a block. **All functions**, under the tables, lists each
+  function called, most calls first, and each that answers so (`NAME (returns)`), with the tables'
+  search; one picked becomes a table (`code_table`): a row a call, the numbers of up to three blocks
+  it is in by their variables' names (left out where a parameter always gives the number), a column
+  a parameter named as the `.ain` declares it (a reference by its variable), `called from`. Every
+  game has it: Rance Quest 239,841 calls of 11,795 functions, Rance VI 174,082, Sengoku Rance
+  206,248, Rance 01 69,065, Rance 02 19,588, Rance 03 141,376, no instruction unknown; Sengoku
+  Rance and Rance 02, with no table files, open on it.
+- **Rance Quest's data from its code**: its profile's 24 tables of `RanceQuest.ain`, each column
+  titled in English: Monsters (`Ｃ敵登録１`, with each 3D model's picture), Monster lines, Items
+  (`Ｉ生成／データ１` joined with `Ｉ生成／データ０`'s picture, price, level and classes), Skills
+  physical, magic, support, special, abilities and passive, Characters (with their names, from
+  `キャラ固有番号文字列`'s answers, and their faces' CGs), Character names, Faces, Character lines,
+  Quests (joined with `Ｑ名前`'s names), Quest texts, Enemy groups and their names, Trivia, Music
+  played and Music names (each track opening in the Music tab), the backgrounds, event CGs and
+  standing pictures its scenes show, and the room layouts (`mapd`). Checked against RQ MOD's names by
+  number and name: 347 monsters, 304 items, 486 skills, 85 characters and 199 quests the same; the
+  rest the game registers otherwise (the Billboards by a range of numbers, the Zethan soldiers by
+  one block for four, the Data-less Ghost for any other number, character 2 with no name). 6,017 of
+  6,022 cells that name a file find it.
+- The profiles' **`join`** line (`games/README.md`): another table's columns beside a table of the
+  code's, from the call in the same function and block, or by a key column with filters (`fg=0`),
+  placed after the key or the column `after=` names; the **`hide`** line (a table of the code's
+  without its columns that say nothing, a variable every call passes); the **`model`** link (a 3D model by its number, opening it in the 3D tab with its picture in the
+  cell and the row); a link's cell of a table of the code's that holds a variable or `(code)` names
+  no file.
+- **`--table functions`** prints each function with its calls or answers; `--table list` and
+  `--check`'s `data.code` the walk's counts (an `.ain` that does not read, or an instruction the
+  walk does not know, fails the check); `--table NAME` and `--shot data --select NAME` take a
+  function's name.
+- Costs of the code: nothing until the Data tab opens (Rance 01's and 03's tables read when the game
+  opens do not read it). Rance Quest's `.ain` read and walked in 56 to 77 ms, its 24 tables made in
+  about 13 more (its Data tab's first opening 84 to 107 ms in all, 13 before); the other games 8 to
+  80 ms.
+  The calls and their arguments kept: 14.1 MB for Rance Quest (1.3 to 12.9 for the others), the
+  `.ain`'s code freed after the walk; the program's peak 51 MB against 18 at `--table list`. A table
+  made when picked: the largest, `A`'s 72,989 calls, about 35 ms. All functions' list clipped; its
+  search over 12,531 names 2.5 to 3.4 ms at a change of its text.
 
 ## 1.4.1 (not released)
 

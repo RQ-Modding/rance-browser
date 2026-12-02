@@ -48,6 +48,204 @@ table	Billboard	Billboards
 columns	Billboard	Picture	Pictures	Size	Offset X	Offset Y	Offset Z	Draw type	Walk flag	State	Begin	End	Loop begin	Loop end	FPS
 table	モンスター	3D monsters (MonsterInfo)
 column	モンスター	データ	-:3d=Chara,Etc
+# The game's data from its code (RanceQuest.ain): each call of a function that writes it, a row, its
+# parameters the columns (games/README.md, "The game's code"). A column by its own name, the
+# parameter's in the .ain; "returns" a function's answer; a block's variable ("no") its number. The
+# columns hidden are variables every call passes (iic, the character being made) and blocks of other
+# functions'.
+table	Ｃ敵登録１	Monsters
+hide	Ｃ敵登録１	iic	type
+column	Ｃ敵登録１	no	No
+column	Ｃ敵登録１	porigon	Model:model
+column	Ｃ敵登録１	名前	Name
+column	Ｃ敵登録１	ＢＯＳＳ	Boss
+column	Ｃ敵登録１	種族	Race
+column	Ｃ敵登録１	タイプ	Type
+column	Ｃ敵登録１	ＨＰ	HP
+column	Ｃ敵登録１	素早	Speed
+column	Ｃ敵登録１	攻撃	Attack
+column	Ｃ敵登録１	防御	Defense
+column	Ｃ敵登録１	魔力	Magic
+column	Ｃ敵登録１	魔抵	Magic defense
+column	Ｃ敵登録１	命中	Accuracy
+column	Ｃ敵登録１	回避	Evasion
+column	Ｃ敵登録１	必殺	Critical
+column	Ｃ敵登録１	衝撃	Impact
+column	Ｃ敵登録１	耐性	Resists
+column	Ｃ敵登録１	弱点	Weakness
+column	Ｃ敵登録１	炎耐	Fire
+column	Ｃ敵登録１	氷耐	Ice
+column	Ｃ敵登録１	雷耐	Thunder
+column	Ｃ敵登録１	光耐	Light
+column	Ｃ敵登録１	闇耐	Dark
+column	Ｃ敵登録１	スキル１	Skill 1
+column	Ｃ敵登録１	表示１	Skill 1 text
+column	Ｃ敵登録１	モーション１	Skill 1 motion
+column	Ｃ敵登録１	確率１	Skill 1 chance
+column	Ｃ敵登録１	スキル２	Skill 2
+column	Ｃ敵登録１	表示２	Skill 2 text
+column	Ｃ敵登録１	モーション２	Skill 2 motion
+column	Ｃ敵登録１	確率２	Skill 2 chance
+column	Ｃ敵登録１	スキル３	Skill 3
+column	Ｃ敵登録１	表示３	Skill 3 text
+column	Ｃ敵登録１	モーション３	Skill 3 motion
+column	Ｃ敵登録１	確率３	Skill 3 chance
+column	Ｃ敵登録１	スキル４	Skill 4
+column	Ｃ敵登録１	表示４	Skill 4 text
+column	Ｃ敵登録１	モーション４	Skill 4 motion
+column	Ｃ敵登録１	確率４	Skill 4 chance
+column	Ｃ敵登録１	スキル５	Skill 5
+column	Ｃ敵登録１	表示５	Skill 5 text
+column	Ｃ敵登録１	モーション５	Skill 5 motion
+column	Ｃ敵登録１	確率５	Skill 5 chance
+table	敵台詞登録	Monster lines
+hide	敵台詞登録	iic
+column	敵台詞登録	no	Monster
+column	敵台詞登録	条件	When
+column	敵台詞登録	文字列	Line
+table	Ｉ生成／データ１	Items
+join	Ｉ生成／データ１	Ｉ生成／データ０	after=名前
+hide	Ｉ生成／データ１	ii	lv	ra	dd
+column	Ｉ生成／データ１	no	No
+column	Ｉ生成／データ１	名前	Name
+column	Ｉ生成／データ１	type	Kind
+column	Ｉ生成／データ１	type2	Kind 2
+column	Ｉ生成／データ１	▲種類ランク	Rank
+column	Ｉ生成／データ１	ＣＧ	Picture:cg
+column	Ｉ生成／データ１	価格	Price
+column	Ｉ生成／データ１	レベル	Level
+column	Ｉ生成／データ１	機能１	Effect 1
+column	Ｉ生成／データ１	効果１	Effect 1 value
+column	Ｉ生成／データ１	機能２	Effect 2
+column	Ｉ生成／データ１	効果２	Effect 2 value
+column	Ｉ生成／データ１	機能３	Effect 3
+column	Ｉ生成／データ１	効果３	Effect 3 value
+column	Ｉ生成／データ１	機能４	Effect 4
+column	Ｉ生成／データ１	効果４	Effect 4 value
+column	Ｉ生成／データ１	機能５	Effect 5
+column	Ｉ生成／データ１	効果５	Effect 5 value
+column	Ｉ生成／データ１	職１	Class 1
+column	Ｉ生成／データ１	職２	Class 2
+column	Ｉ生成／データ１	職３	Class 3
+column	Ｉ生成／データ１	職４	Class 4
+column	Ｉ生成／データ１	職５	Class 5
+column	Ｉ生成／データ１	職６	Class 6
+column	Ｉ生成／データ１	職７	Class 7
+column	Ｉ生成／データ１	職８	Class 8
+table	Ｓ物理登録	Skills: physical
+column	Ｓ物理登録	iis	No
+column	Ｓ物理登録	名前	Name
+column	Ｓ物理登録	表示文	Battle text
+column	Ｓ物理登録	説明１	Description
+column	Ｓ物理登録	対象	Target
+column	Ｓ物理登録	倍率	Multiplier
+column	Ｓ物理登録	付与	Bonus
+column	Ｓ物理登録	機能	Effect
+column	Ｓ物理登録	効果	Effect value
+column	Ｓ物理登録	ＥＦファイル名	Effect file
+table	Ｓ魔法登録	Skills: magic
+column	Ｓ魔法登録	iis	No
+column	Ｓ魔法登録	名前	Name
+column	Ｓ魔法登録	表示文	Battle text
+column	Ｓ魔法登録	説明文１	Description
+column	Ｓ魔法登録	対象	Target
+column	Ｓ魔法登録	倍率	Multiplier
+column	Ｓ魔法登録	付与	Bonus
+column	Ｓ魔法登録	属性	Element
+column	Ｓ魔法登録	ＥＦファイル名	Effect file
+table	Ｓ補助登録	Skills: support
+column	Ｓ補助登録	iis	No
+column	Ｓ補助登録	名前	Name
+column	Ｓ補助登録	表示文	Battle text
+column	Ｓ補助登録	説明文１	Description
+column	Ｓ補助登録	対象	Target
+column	Ｓ補助登録	機能	Effect
+column	Ｓ補助登録	効果	Effect value
+column	Ｓ補助登録	ＥＦファイル名	Effect file
+table	Ｓ能力登録	Skills: abilities
+column	Ｓ能力登録	iis	No
+column	Ｓ能力登録	名前	Name
+column	Ｓ能力登録	表示文	Battle text
+column	Ｓ能力登録	説明文１	Description
+column	Ｓ能力登録	機能	Effect
+column	Ｓ能力登録	効果	Effect value
+table	Ｓ特殊登録	Skills: special
+column	Ｓ特殊登録	iis	No
+column	Ｓ特殊登録	名前	Name
+column	Ｓ特殊登録	表示文	Battle text
+column	Ｓ特殊登録	説明文１	Description
+column	Ｓ特殊登録	対象	Target
+column	Ｓ特殊登録	機能	Effect
+column	Ｓ特殊登録	効果	Effect value
+column	Ｓ特殊登録	ＥＦファイル名	Effect file
+table	Ｓ能力Ｚ登録	Skills: passive
+column	Ｓ能力Ｚ登録	iis	No
+column	Ｓ能力Ｚ登録	名前	Name
+column	Ｓ能力Ｚ登録	表示文	Battle text
+column	Ｓ能力Ｚ登録	説明文１	Description
+column	Ｓ能力Ｚ登録	機能	Effect
+column	Ｓ能力Ｚ登録	効果	Effect value
+table	Ｃ生成／基本データ	Characters
+join	Ｃ生成／基本データ	キャラ固有番号文字列 (returns)	no	no	fg=0
+hide	Ｃ生成／基本データ	iic	名前
+column	Ｃ生成／基本データ	no	No
+column	Ｃ生成／基本データ	returns	Name
+column	Ｃ生成／基本データ	顔ＣＧ	Face:cg
+column	Ｃ生成／基本データ	職業	Class
+column	Ｃ生成／基本データ	ＬＶ	Level
+column	Ｃ生成／基本データ	ＬＶ最大	Level cap
+column	Ｃ生成／基本データ	スキル枠最大	Skill slots
+table	キャラ固有番号文字列 (returns)	Character names
+column	キャラ固有番号文字列 (returns)	fg	Short
+column	キャラ固有番号文字列 (returns)	no	Character
+column	キャラ固有番号文字列 (returns)	returns	Name
+table	顔登録	Faces
+column	顔登録	no	Face:cg
+column	顔登録	文字列	Name
+table	セリフ登録	Character lines
+hide	セリフ登録	iic
+column	セリフ登録	no	Character
+column	セリフ登録	分類	When
+column	セリフ登録	文字列	Line
+table	Ｑ初期セット	Quests
+join	Ｑ初期セット	Ｑ名前	iiq	iiq
+hide	Ｑ初期セット	fg
+column	Ｑ初期セット	iiq	No
+column	Ｑ初期セット	文字列	Name
+column	Ｑ初期セット	名声	Fame
+column	Ｑ初期セット	難易度	Difficulty
+table	Ｑ説明文	Quest texts
+column	Ｑ説明文	iiq	Quest
+column	Ｑ説明文	no	Line
+column	Ｑ説明文	文字列	Text
+table	ＰＴＢ登録	Enemy groups
+column	ＰＴＢ登録	exp	EXP
+column	ＰＴＢ登録	a1	Monster 1
+column	ＰＴＢ登録	a2	Monster 2
+column	ＰＴＢ登録	a3	Monster 3
+column	ＰＴＢ登録	a4	Monster 4
+column	ＰＴＢ登録	a5	Monster 5
+table	戦闘グループ文字列 (returns)	Enemy group names
+column	戦闘グループ文字列 (returns)	no	Group
+column	戦闘グループ文字列 (returns)	returns	Name
+table	MM_DATA	Trivia
+column	MM_DATA	no	No
+column	MM_DATA	文字列	Title
+column	MM_DATA	cg	Picture:cg
+table	音楽	Music played
+column	音楽	音楽番号	Track:music
+column	音楽	効果タイプ	Fade
+column	音楽	効果時間	Fade time
+table	音楽の名前 (returns)	Music names
+column	音楽の名前 (returns)	no	Track:music
+column	音楽の名前 (returns)	returns	Name
+table	背景イン	Backgrounds shown
+column	背景イン	nCgNo	Picture:cg
+table	イベントＣＧ表示	Event CGs shown
+column	イベントＣＧ表示	nCgNo	Picture:cg
+table	立ち絵表示	Standing pictures shown
+column	立ち絵表示	nCgNo	Picture:cg
+table	mapd	Room layouts
 table	kern256	Kerning, font 256
 table	kern257	Kerning, font 257
 table	kern258	Kerning, font 258

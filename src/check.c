@@ -519,8 +519,39 @@ static cJSON *check_names(void)
 	return o;
 }
 
+/* The game's code (the Data tab's code tables and All functions): its functions and calls, the
+ * arguments read, the constants answered. An .ain that does not read, or an instruction the walk does not
+ * know, fails. */
+static cJSON *check_code(void)
+{
+	const struct code_stats *s = code_read();
+	cJSON *o = cJSON_CreateObject();
+	cJSON_AddBoolToObject(o, "read", s->read);
+	cJSON_AddNumberToObject(o, "functions", s->functions);
+	cJSON_AddNumberToObject(o, "called", s->called);
+	cJSON_AddNumberToObject(o, "calls", s->calls);
+	cJSON_AddNumberToObject(o, "args", s->args);
+	cJSON_AddNumberToObject(o, "known", s->known);
+	cJSON_AddNumberToObject(o, "in_blocks", s->in_blocks);
+	cJSON_AddNumberToObject(o, "returns", s->returns);
+	cJSON_AddNumberToObject(o, "tables", code_count());
+	cJSON_AddNumberToObject(o, "unknown_ops", s->unknown_ops);
+	cJSON_AddNumberToObject(o, "ms", (int)(s->ms * 10 + 0.5) / 10.0);
+	cJSON_AddNumberToObject(o, "mb", (int)(s->mb * 10 + 0.5) / 10.0);
+	char buf[400];
+	if (!s->read) {
+		cJSON_AddStringToObject(o, "error", s->error);
+		snprintf(buf, sizeof buf, "code: %s", s->error[0] ? s->error : "the game's .ain was not read");
+		cJSON_AddItemToArray(failures, cJSON_CreateString(buf));
+	} else if (s->unknown_ops) {
+		snprintf(buf, sizeof buf, "code: %d instructions the walk does not know", s->unknown_ops);
+		cJSON_AddItemToArray(failures, cJSON_CreateString(buf));
+	}
+	return o;
+}
+
 /* The game's tables (the Data tab): each file read, each table's rows and the cells that name a file
- * and find it. A profile line about a table the game lacks fails. */
+ * and find it, and the code's. A profile line about a table the game lacks fails. */
 static cJSON *check_data(void)
 {
 	data_read();
@@ -571,6 +602,7 @@ static cJSON *check_data(void)
 		cJSON_AddItemToArray(failures, cJSON_CreateString(buf));
 	}
 	cJSON_AddItemToObject(o, "list", list);
+	cJSON_AddItemToObject(o, "code", check_code());
 	return o;
 }
 
@@ -590,6 +622,30 @@ int run_table(const char *dir, const char *name, const char *out)
 			printf("%s\t%s\t%s\t%d\t%d\t%d\t%d\n", DATA.t[i].file, DATA.t[i].name, DATA.t[i].title ? DATA.t[i].title : "",
 			       DATA.t[i].nrows, DATA.t[i].ncols, DATA.t[i].nlinks, DATA.t[i].nlink_cells);
 		printf("(%d files, %d tables, %.1f ms)\n", DATA.files, DATA.n, DATA.ms);
+		const struct code_stats *s = code_read();
+		if (s->read)
+			printf("(code: %d functions, %d called, %d calls, %d of %d arguments known, %d calls in blocks, "
+			       "%d answers in blocks, %d unknown instructions, %.1f ms, %.1f MB)\n", s->functions, s->called,
+			       s->calls, s->known, s->args, s->in_blocks, s->returns, s->unknown_ops, s->ms, s->mb);
+		else if (s->error[0])
+			printf("(code: %s)\n", s->error);
+		fflush(stdout);
+		return 0;
+	}
+	if (!strcmp(name, "functions")) {
+		/* a line a table of the code's: a function's calls or its answers, by its name and rows, most
+		   first */
+		const struct code_stats *s = code_read();
+		if (!s->read) {
+			fprintf(stderr, APP_EXE ": %s\n", s->error[0] ? s->error : "the game has no code");
+			return 1;
+		}
+		for (int k = 0; k < code_count(); k++) {
+			int calls = 0;
+			const char *fn = code_name(k, &calls);
+			printf("%s\t%d\n", fn, calls);
+		}
+		printf("(%d functions, %d called, %d calls, %.1f ms)\n", s->functions, s->called, s->calls, s->ms);
 		fflush(stdout);
 		return 0;
 	}

@@ -47,7 +47,7 @@ Each tab appears when the game has that kind of file.
 | **Other pictures** | Pictures kept in `.alk` files (Rance VI's event pictures, the AliceSoft logo). | `*.alk` |
 | **Dungeon textures** | Each dungeon's walls, floors, ceilings, stairs, doors, sky and light maps (Rance VI). | a `.dlf` file |
 | **Names** | Rance Quest only: RQ MOD's names, with a picture where one is known (a monster's is its 3D model, which opens in the 3D tab). | built in |
-| **Data** | The game's tables as rows and columns: monsters, items, skills, cards, dungeons, music, the CG mode (Rance 01 and 03), fight backgrounds, rooms and map objects (Rance Quest), characters and actions (Rance VI). A cell that names a picture, a track, a voice or a 3D model shows it and opens it in its tab. Each table saves as TSV. | `<game>.ex`, `Data\*.acx`, `Data\MonsterInfo.txt` in `ReignData.red` |
+| **Data** | The game's tables as rows and columns: monsters, items, skills, cards, dungeons, music, the CG mode (Rance 01 and 03), fight backgrounds, rooms and map objects (Rance Quest), characters and actions (Rance VI); Rance Quest's monsters, items, skills, characters and quests from its code; every game's functions with their calls. A cell that names a picture, a track, a voice or a 3D model shows it and opens it in its tab. Each table saves as TSV. | `<game>.ex`, `Data\*.acx`, `Data\MonsterInfo.txt` in `ReignData.red`, `<game>.ain` |
 
 Every picture saves as PNG, alone or all the ones a search shows at once. Music and sounds save as the
 OGG the game stores. A picture whose see-through is kept in a separate mask (Rance VI's battle
@@ -208,6 +208,20 @@ characters, enemies and their actions) and Rance Quest's `MonsterInfo.txt` (its 
 their motions). The ones a creator looks for first have English titles; an `.acx` names no column,
 so the profile gives its columns the names of the game's own fields, in English.
 
+A game's code is read too (`<game>.ain`, once, when the tab first opens): each call of its functions
+with the arguments it is given. Rance Quest writes its data so, a function called once per monster,
+item, skill, character or quest, and its profile makes those calls tables under `RanceQuest.ain`:
+Monsters (with their 3D models), Monster lines, Items (with their pictures and prices), six of Skills,
+Characters (with their names and faces), Character names, Faces, Character lines, Quests (with their
+names), Quest texts, Enemy groups, Trivia, Music played and Music names, the backgrounds, event CGs and
+standing pictures its scenes show, and the room layouts, each column a parameter of the function in
+English. Every game's **All functions**, under the tables, lists each function its code calls, most
+calls first, and each one that answers numbers or texts (`NAME (returns)`: Rance Quest's characters'
+names, its music's names); one picked is a table of its calls: a row a call, a column a parameter as
+the code names it, a cell the argument (a number, a text, a variable, or `(code)` for one worked
+out), the number of the block it is in (`if (no == 348)`) and the function it is called from. Sengoku
+Rance and Rance 02, which have no table files, open on it.
+
 - A search over the tables' names; another over the shown table's cells, showing the rows that
   have the text in any cell. A click on a column's title sorts by it (numbers as numbers), a second
   the other way, a third back to the file's order.
@@ -216,6 +230,7 @@ so the profile gives its columns the names of the game's own fields, in English.
   beside it too: a monster or a map's prop as the 3D tab first shows it, a room from above, a fight
   background by the fight's camera), in blue, opening it in its tab. Pick a row to see every cell of
   it at the right, with its pictures larger.
+- A 3D model's number (a monster's `porigon`) shows the model's picture and opens it in the 3D tab.
 - **Save the table (.tsv)...** saves the table, or the rows a search keeps in the order shown, as TSV
   in UTF-8 with the columns' names on its first line, for a spreadsheet or a wiki. **Save all the
   tables...** saves each one into a folder per file.
@@ -223,8 +238,9 @@ so the profile gives its columns the names of the game's own fields, in English.
   "Helmanian Infantry: monster" and finds it by that; the Music tab shows Rance 03's "R!R!R!"; the
   Voices tab shows who says each of Rance 03's system voices and what (`games/README.md`).
 
-The tables are read when the tab first opens (Rance Quest's 9 in about 13 ms), or when the game
-opens for a game whose profile names files from them (Rance 03's 132 in 60 to 80 ms).
+The tables are read when the tab first opens (Rance Quest's 9 files in about 13 ms, its code walked
+in 56 to 77 ms and its 24 tables of the code made in 13 more), or when the game opens for a game whose
+profile names files from them (Rance 03's 132 in 60 to 80 ms; its code is read when the tab opens).
 
 ### On the command line
 
@@ -233,6 +249,7 @@ rance-browser [--game DIR] [--scale F] [FILE.aff|FILE.swf|FILE.glb|FILE.gltf]
 rance-browser --check [--game DIR] [--out FILE]
 rance-browser --table NAME --out FILE.tsv [--game DIR]
 rance-browser --table list [--game DIR]
+rance-browser --table functions [--game DIR]
 rance-browser --check-model FILE [--game DIR] [--animations-for MODEL | --room | --layout | --background]
               [--export-room OUT.glb] [--out FILE.json]
 rance-browser --shot TAB FILE.png [--game DIR] [--select N|NAME] [--grid] [--frame N] [--file PATH]
@@ -326,8 +343,10 @@ rance-browser --recolor FILE.png OUT.rgba HUE[,SATURATION[,LIGHTNESS]]
   `--frame N` (its middle by default), its places named `""` on the bone `--bone NAME`, or at the point
   `--at X,Y,Z` (metres: x to the right, y up, z away from the camera).
 - `--table NAME --out FILE.tsv` saves one of the game's tables (by its name or title, as the Data
-  tab lists it) as TSV in UTF-8, its columns' names first; `--table list` prints a line a table: its
-  file, name, title, rows, columns, the cells that name a file the browser has, and all such cells.
+  tab lists it, or a function of the code's, by its name) as TSV in UTF-8, its columns' names first;
+  `--table list` prints a line a table: its file, name, title, rows, columns, the cells that name a
+  file the browser has, and all such cells, then the code's counts; `--table functions` prints each
+  function of the code's with its calls (or its answers), most first.
 - `--layout-of OUT.json --select NAME` writes a stock room of RQ MOD's skins (`mapE_news01`) as a
   layout of cells, as the 3D tab's **Save the layout** does: its floor cells, each cell's floor tile,
   its props and a start on the floor cell nearest the middle, in its own skin or the one `--skin`

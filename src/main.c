@@ -197,9 +197,12 @@ static void usage(void)
 	       "      on; --at X,Y,Z: played at that point (metres: x right, y up, z away from the camera)\n"
 	       "  " APP_EXE " --table NAME --out FILE.tsv [--game DIR]\n"
 	       "  " APP_EXE " --table list [--game DIR]\n"
-	       "      one of the game's tables (the Data tab's: an .ex block, an .acx file, MonsterInfo.txt) by its\n"
-	       "      name or title, as TSV in UTF-8 with its columns' names first; list: a line a table (its file,\n"
-	       "      name, title, rows, columns, the cells that name a file the browser has, and all such cells)\n"
+	       "  " APP_EXE " --table functions [--game DIR]\n"
+	       "      one of the game's tables (the Data tab's: an .ex block, an .acx file, MonsterInfo.txt, a\n"
+	       "      function of the code's) by its name or title, as TSV in UTF-8 with its columns' names first;\n"
+	       "      list: a line a table (its file, name, title, rows, columns, the cells that name a file the\n"
+	       "      browser has, and all such cells), then the code's counts; functions: a line a function of the\n"
+	       "      code's, its calls (or NAME (returns), its answers), most first\n"
 	       "  " APP_EXE " --layout-of OUT.json --select NAME [--skin NAME] [--no-props] [--game DIR]\n"
 	       "  " APP_EXE " --layout-of DIR --all [--skin NAME] [--no-props] [--game DIR]\n"
 	       "      a stock room of one of RQ MOD's skins read as a layout of cells (rq.dungeon.room's layout):\n"
@@ -764,6 +767,13 @@ static void core_message(const char *text)
 	ui_status("%s", text);
 }
 
+/* A 3D model by its number, for the Data tab's links (every number without the 3D view, as for a
+ * folder). */
+static bool has_model_no(int model)
+{
+	return !tab3d_has_view() || tab3d_model_folder(model) != NULL;
+}
+
 int main(int argc, char **argv)
 {
 	parse_args(argc, argv);
@@ -775,6 +785,7 @@ int main(int argc, char **argv)
 	win_init();
 	CORE.status = core_message;
 	data_has_model = tab3d_has_model;
+	data_has_model_no = has_model_no;
 	/* the command line's options that go together, before anything opens */
 	bool shot3d = A.shot_path && A.shot_tab == TAB_3D;
 	if ((A.ntries && !(A.export_out || shot3d)) || (A.view_only && !shot3d) ||

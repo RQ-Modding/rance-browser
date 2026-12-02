@@ -220,6 +220,23 @@ static struct dt_table *table_new(const char *file, const char *name, const char
 	return t;
 }
 
+struct dt_table *data_table_new(const char *file, const char *name, const char *kind, int ncols, int nrows)
+{
+	struct dt_table *t = table_new(file, name, kind);
+	t->ncols = ncols;
+	t->nrows = nrows;
+	t->cols = xcalloc(ncols ? ncols : 1, sizeof *t->cols);
+	t->cells = xcalloc((size_t)nrows * ncols + 1, sizeof *t->cells);
+	return t;
+}
+
+static void resolve_links(struct dt_table *t);
+
+void data_table_done(struct dt_table *t)
+{
+	resolve_links(t);
+}
+
 /* The built table into t: its columns as named, its cells "" where a row has none. */
 static void tb_finish(struct tbuild *b, struct dt_table *t)
 {
@@ -766,14 +783,20 @@ static int voice_by_no(int no)
 }
 
 bool (*data_has_model)(const char *kind, const char *folder);
+bool (*data_has_model_no)(int model);
 
-/* A cell that names no file: empty, or 0 or -1 where a number names one (Rance VI's actions without
- * an effect). */
-static bool no_file(const struct dt_col *c, const char *cell)
+/* A cell that names no file: empty, 0 or -1 where a number names one (Rance VI's actions without an
+ * effect), or no number there (a variable or "(code)" in a table of the code's, which also names a
+ * track only by its number). */
+static bool no_file(const struct dt_table *t, const struct dt_col *c, const char *cell)
 {
 	if (!cell[0])
 		return true;
-	bool by_number = c->link == DL_CG_NO || c->link == DL_VOICE || (c->link == DL_MUSIC && is_number(cell));
+	bool code = !strcmp(t->kind, "code");
+	bool by_number = c->link == DL_CG_NO || c->link == DL_VOICE || c->link == DL_MODEL ||
+	                 (c->link == DL_MUSIC && (is_number(cell) || code));
+	if (by_number && !is_number(cell))
+		return true;
 	return by_number && (!strcmp(cell, "0") || !strcmp(cell, "-1"));
 }
 
@@ -786,7 +809,7 @@ static int col_find(const struct dt_table *t, const char *name);
 static int link_of(const struct dt_table *t, int row, int col, const struct dt_col *c)
 {
 	const char *cell = data_cell(t, row, col);
-	if (no_file(c, cell))
+	if (no_file(t, c, cell))
 		return -1;
 	switch (c->link) {
 	case DL_CG:
@@ -800,6 +823,7 @@ static int link_of(const struct dt_table *t, int row, int col, const struct dt_c
 	case DL_CG_NO: return is_number(cell) ? game_find_cg(atoi(cell)) : -1;
 	case DL_MUSIC: return is_number(cell) ? music_by_no(atoi(cell)) : music_by_name(cell);
 	case DL_VOICE: return is_number(cell) ? voice_by_no(atoi(cell)) : -1;
+	case DL_MODEL: return is_number(cell) && (!data_has_model_no || data_has_model_no(atoi(cell))) ? 0 : -1;
 	case DL_3D: {
 		/* "Chara,Etc": the first kind that has the folder, by its place in the list */
 		if (!data_has_model)
@@ -816,8 +840,8 @@ static int link_of(const struct dt_table *t, int row, int col, const struct dt_c
 	return -1;
 }
 
-/* A table by the name the profile gives it: its own (the .ex block's, the .acx file's stem), or
- * "file: name". */
+/* A table by the name the profile gives it: its own (the .ex block's, the .acx file's stem, a function
+ * of the code's), or its title. A function of the code's not yet a table is made one. */
 int data_find(const char *name)
 {
 	for (int i = 0; i < DATA.n; i++) {
@@ -825,7 +849,8 @@ int data_find(const char *name)
 		if (!strcmp(t->name, name) || (t->title && !strcasecmp(t->title, name)))
 			return i;
 	}
-	return -1;
+	int f = code_place(name);
+	return f >= 0 ? code_table(f) : -1;
 }
 
 /* A column by its own name, its title, or its number from 1. */
@@ -858,6 +883,8 @@ static int link_kind(const char *s, char **arg)
 		return DL_MUSIC;
 	if (!strcmp(s, "voice"))
 		return DL_VOICE;
+	if (!strcmp(s, "model"))
+		return DL_MODEL;
 	if (!strncmp(s, "3d=", 3)) {
 		*arg = xstrdup(s + 3);
 		return DL_3D;
@@ -961,7 +988,7 @@ static void resolve_links(struct dt_table *t)
 			size_t at = (size_t)r * t->ncols + c;
 			const char *cell = t->cells[at];
 			t->links[at] = t->cols[c].link ? link_of(t, r, c, &t->cols[c]) : -1;
-			if (t->cols[c].link && !no_file(&t->cols[c], cell)) {
+			if (t->cols[c].link && !no_file(t, &t->cols[c], cell)) {
 				t->nlink_cells++;
 				if (t->links[at] >= 0)
 					t->nlinks++;
@@ -1045,6 +1072,7 @@ void data_read(void)
 	if (G.h.voice && G.h.voice != G.h.wa)
 		read_archive_ex(G.h.voice, "voice archive");
 	read_red_tables();
+	code_profile_tables();
 	cg_names_make();
 	apply_profile();
 	for (int i = 0; i < DATA.n; i++) {

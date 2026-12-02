@@ -258,8 +258,9 @@ const char *base_name(const char *path);   /* after the last \ or / */
 
 /* ---- the game's tables (data.c) ---- */
 
-/* What a column's cells name: a CG by its name or its number, a track, a voice, a 3D model's folder. */
-enum { DL_NONE, DL_CG, DL_CG_NO, DL_MUSIC, DL_VOICE, DL_3D };
+/* What a column's cells name: a CG by its name or its number, a track, a voice, a 3D model's folder, a
+ * 3D model by its number (Rance Quest's: 100000 plus its MonsterInfo entry). */
+enum { DL_NONE, DL_CG, DL_CG_NO, DL_MUSIC, DL_VOICE, DL_3D, DL_MODEL };
 
 struct dt_col {
 	char *name;        /* the profile's title, else the file's own name, else its number from 1 */
@@ -302,11 +303,44 @@ bool data_profile_names(void);   /* the profile names files from the tables: rea
 /* Set by a program that draws 3D models: whether a model's folder of that kind ("Chara", "Map", "BG",
  * "Etc") is in the game, for a column the profile marks "3d=KIND". NULL: every folder counts. */
 extern bool (*data_has_model)(const char *kind, const char *folder);
-int data_find(const char *name); /* a table by its name or title, or -1 */
+/* And whether a model number draws a model, for a column marked "model". NULL: every number counts. */
+extern bool (*data_has_model_no)(int model);
+int data_find(const char *name); /* a table by its name or title (a function of the code's too), or -1 */
 const char *data_cell(const struct dt_table *t, int row, int col);
 int data_link(const struct dt_table *t, int row, int col);
 /* The table as TSV in UTF-8, its columns' names first; only `rows` (n of them) when not NULL. */
 bool data_save_tsv(const struct dt_table *t, const int *rows, int nrows, const char *path);
+/* For code.c: a new table of DATA, its columns and cells to fill; then its links (after the profile). */
+struct dt_table *data_table_new(const char *file, const char *name, const char *kind, int ncols, int nrows);
+void data_table_done(struct dt_table *t);
+
+/* ---- the game's code (code.c) ---- */
+
+/* Each call of the game's functions with the arguments it is given, read from its .ain by one walk over
+ * the code: a number, a float, a text, a variable (by the constant the code just gave it, or the
+ * number its block tests it against), or "(code)" for a value worked out; and each constant a function
+ * answers inside a block ("if (no == 1) return "Rance";"), as the table "NAME (returns)". */
+struct code_stats {
+	bool read;         /* the .ain read */
+	int functions;     /* its functions */
+	int called;        /* those called at least once */
+	int calls;         /* the calls of a function of the code (not the engine's) */
+	int args;          /* their arguments */
+	int known;         /* those read as a value or a variable */
+	int in_blocks;     /* calls in a block "if (x == N)" or a case */
+	int returns;       /* constants answered inside a block */
+	int unknown_ops;   /* instructions the walk did not know (it stops the function there) */
+	double ms;         /* the reading and the walk */
+	double mb;         /* the calls and their arguments kept (the .ain's own not counted) */
+	char error[256];
+};
+const struct code_stats *code_read(void);   /* once; .read false when the game has no .ain */
+int code_count(void);                       /* the tables: functions called, functions that answer */
+const char *code_name(int i, int *rows);    /* the i-th, most rows first: its name, its rows */
+int code_place(const char *name);           /* a table's place in that list, or -1 */
+int code_table(int i);                      /* its rows as a table of DATA, made once: its index */
+int code_table_of(int i);                   /* that table's index if made, else -1 */
+void code_profile_tables(void);             /* the functions the profile names, as tables */
 
 /* ---- the picture sets (sets.c) ---- */
 

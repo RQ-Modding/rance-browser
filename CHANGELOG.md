@@ -422,6 +422,9 @@ to start from.
   newer build's places as x 2 and found no beeps. `--scene answers` prints them; `--check`'s `events`
   counts them (`world_places`, `beeps_known`, `faces_with_own_beeps`). Costs: 0.04 to 0.05 ms when the
   code is read, nothing kept but the rows.
+- The library's mixer plays a sound file's bytes over what plays (`mixer_file`: WAV, OGG, FLAC, Opus
+  or MP3), for RQ Scene Editor's Play of a mod's sound files, which RQ MOD 2.78.0's `rq.sound.add`
+  gives a sound number in the game. Nothing changes in Rance Browser's own tabs.
 
 ## 1.4.1 (not released)
 

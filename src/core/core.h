@@ -550,6 +550,9 @@ double mixer_sound_ms(int no);                   /* a sound's length in ms, 0 wh
 /* A Flash file's sound: its samples as the file holds them (8 or 16 bits, little-endian), over
  * what plays, at vol (0 to 1). */
 void mixer_pcm(const uint8_t *pcm, size_t len, int rate, int channels, int bits, float vol);
+/* A sound file's bytes (WAV, OGG, FLAC, Opus or MP3, as libsndfile reads them; copied), over what
+ * plays, as a mod's file from RQ MOD's rq.sound.add plays in the game; false when it is not one. */
+bool mixer_file(const uint8_t *data, size_t size);
 int mixer_voices(void);                          /* the sounds playing now */
 void mixer_shutdown(void);
 int mixer_check(void);                           /* the mixer's own checks, without a device: 0 when every one holds */

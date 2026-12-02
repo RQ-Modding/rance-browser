@@ -289,6 +289,15 @@ void mixer_pcm(const uint8_t *pcm, size_t len, int rate, int channels, int bits,
 	start_data(wav, size, false, 0, NULL, vol);
 }
 
+bool mixer_file(const uint8_t *data, size_t size)
+{
+	if (!data || !size || !open_device())
+		return false;
+	uint8_t *copy = xmalloc(size);
+	memcpy(copy, data, size);
+	return start_data(copy, size, false, 0, NULL, 1.0f) != NULL;
+}
+
 int mixer_voices(void)
 {
 	int n = 0;

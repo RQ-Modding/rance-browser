@@ -638,7 +638,7 @@ static cJSON *check_events(void)
 	double ms = 0, worst = 0;
 	cJSON *missing = cJSON_CreateArray();   /* the first 20 the game lacks */
 	for (int i = 0; i < scenes_count(); i++) {
-		struct scene_doc *d = scene_read(i);
+		struct scene_doc *d = scene_doc_read(i);
 		for (int k = 0; k < d->n; k++) {
 			const struct scene_step *st = &d->steps[k];
 			pages += st->kind == SS_PAGE;
@@ -825,7 +825,7 @@ int run_scene(const char *dir, const char *name, const char *out)
 		struct named { const char *name; int n; } *calls = NULL;
 		FILE *f = out ? file_open_utf8(out, "wb") : NULL;
 		for (int i = 0; i < scenes_count(); i++) {
-			struct scene_doc *d = scene_read(i);
+			struct scene_doc *d = scene_doc_read(i);
 			for (int k = 0; k < d->n; k++) {
 				const struct scene_step *st = &d->steps[k];
 				counts[st->kind]++;
@@ -880,7 +880,7 @@ int run_scene(const char *dir, const char *name, const char *out)
 		fprintf(stderr, APP_EXE ": %s has no scene %s (--scene list names them)\n", G.title, name);
 		return 1;
 	}
-	struct scene_doc *d = scene_read(i);
+	struct scene_doc *d = scene_doc_read(i);
 	char *text = scene_doc_text(d);
 	const struct scene_info *si = scene_get(i);
 	int callers[64];

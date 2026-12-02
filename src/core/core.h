@@ -443,7 +443,7 @@ struct scene_doc {
 	int unread_ops;       /* instructions the reader does not follow */
 	double ms;
 };
-struct scene_doc *scene_read(int i);          /* a scene's steps; free with scene_doc_free */
+struct scene_doc *scene_doc_read(int i);      /* a scene's steps; free with scene_doc_free */
 void scene_doc_free(struct scene_doc *d);
 char *scene_doc_text(const struct scene_doc *d);   /* its steps as text, a line each, indented (to free) */
 

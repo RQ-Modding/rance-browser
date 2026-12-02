@@ -1723,7 +1723,7 @@ static void walk(struct sw *w)
 		free(w->blocks[--w->nb].inc);
 }
 
-struct scene_doc *scene_read(int i)
+struct scene_doc *scene_doc_read(int i)
 {
 	const struct scene_info *si = scene_get(i);
 	if (!si)

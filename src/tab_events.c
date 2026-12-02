@@ -286,7 +286,7 @@ static void load_doc(void)
 	scene_doc_free(E.doc);
 	free(E.copy);
 	E.copy = NULL;
-	E.doc = E.sel >= 0 ? scene_read(E.sel) : NULL;
+	E.doc = E.sel >= 0 ? scene_doc_read(E.sel) : NULL;
 	E.doc_for = E.sel;
 	free(E.h);
 	E.h = E.doc ? xcalloc(E.doc->n ? E.doc->n : 1, sizeof *E.h) : NULL;

@@ -917,6 +917,8 @@ static void apply_profile(void)
 	const struct profile *p = G.prof;
 	for (int i = 0; p && i < p->ndata; i++) {
 		const struct prof_line *l = &p->data[i];
+		if (!strcmp(l->key, "scene"))
+			continue;   /* the Events tab's (scenes.c), not a table's */
 		int ti = l->n >= 2 ? data_find(l->v[0]) : -1;
 		if (ti < 0) {
 			if (l->n >= 1)

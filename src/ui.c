@@ -12,7 +12,7 @@
 struct ui UI = { .want_tab = -1, .shot_select = -1 };
 
 const char *const tab_keys[TAB_COUNT] = { "cgs", "flash", "music", "sounds", "voices", "3d", "textures", "pictures",
-                                          "dungeons", "names", "data" };
+                                          "dungeons", "names", "data", "events" };
 
 void ui_status(const char *fmt, ...)
 {

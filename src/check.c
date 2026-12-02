@@ -606,6 +606,130 @@ static cJSON *check_data(void)
 	return o;
 }
 
+static bool picture_role(const char *role)
+{
+	return role && (!strcmp(role, "cg") || !strcmp(role, "wallpaper") || !strcmp(role, "background") ||
+	                 !strcmp(role, "portrait") || !strcmp(role, "mini"));
+}
+
+static int cmp_i32(const void *a, const void *b)
+{
+	int32_t x = *(const int32_t *)a, y = *(const int32_t *)b;
+	return (x > y) - (x < y);
+}
+
+/* The game's scenes (the Events tab), when its profile has scene lines: the list, then every scene
+ * read: its steps, the pictures, tracks and sounds they name and find, the faces that speak and their
+ * plates, and what the reader could not read. An instruction it does not follow fails. */
+static cJSON *check_events(void)
+{
+	const struct scene_stats *s = scenes_read();
+	cJSON *o = cJSON_CreateObject();
+	cJSON_AddBoolToObject(o, "read", s->read);
+	char buf[400];
+	if (!s->read) {
+		cJSON_AddStringToObject(o, "error", s->error);
+		snprintf(buf, sizeof buf, "events: %s", s->error[0] ? s->error : "the scenes were not read");
+		cJSON_AddItemToArray(failures, cJSON_CreateString(buf));
+		return o;
+	}
+	int steps = 0, pages = 0, unread = 0, unread_ops = 0, pics = 0, pics_found = 0, audio = 0, audio_found = 0;
+	int choices = 0, tests = 0;
+	double ms = 0, worst = 0;
+	cJSON *missing = cJSON_CreateArray();   /* the first 20 the game lacks */
+	for (int i = 0; i < scenes_count(); i++) {
+		struct scene_doc *d = scene_read(i);
+		for (int k = 0; k < d->n; k++) {
+			const struct scene_step *st = &d->steps[k];
+			pages += st->kind == SS_PAGE;
+			tests += st->kind == SS_IF;
+			if (st->kind != SS_STEP)
+				continue;
+			const struct scene_cmd *c = scene_cmd(st->cmd);
+			choices += !strcmp(c->step, "choice_row");
+			for (int r = 0; r < c->nroles && r < st->nargs; r++) {
+				if (st->args[r].kind != SV_INT || st->args[r].v <= 0)
+					continue;
+				int no = st->args[r].v;
+				if (picture_role(c->roles[r])) {
+					pics++;
+					bool found = game_find_cg(no) >= 0;
+					pics_found += found;
+					if (!found && cJSON_GetArraySize(missing) < 20) {
+						snprintf(buf, sizeof buf, "%s: %s %d", scene_get(i)->name, c->roles[r], no);
+						cJSON_AddItemToArray(missing, cJSON_CreateString(buf));
+					}
+				} else if (!strcmp(c->roles[r], "track") || !strcmp(c->roles[r], "sound")) {
+					bool music = !strcmp(c->roles[r], "track");
+					const struct audio_entry *list = music ? G.music : G.sounds;
+					int n = music ? G.nmusic : G.nsounds, a;
+					for (a = 0; a < n && list[a].no != no; a++)
+						;
+					audio++;
+					audio_found += a < n;
+					if (a == n && cJSON_GetArraySize(missing) < 20) {
+						snprintf(buf, sizeof buf, "%s: %s %d", scene_get(i)->name, c->roles[r], no);
+						cJSON_AddItemToArray(missing, cJSON_CreateString(buf));
+					}
+				}
+			}
+		}
+		steps += d->n;
+		unread += d->unread;
+		unread_ops += d->unread_ops;
+		ms += d->ms;
+		worst = d->ms > worst ? d->ms : worst;
+		scene_doc_free(d);
+	}
+	/* the lines' speakers: each face once, and those with a name plate */
+	const struct scene_line *lines = scene_lines();
+	int32_t *faces = xmalloc((s->lines ? s->lines : 1) * sizeof *faces);
+	int nf = 0, spoken = 0, unknown = 0;
+	for (int l = 0; l < s->lines; l++) {
+		if (lines[l].face > 0) {
+			faces[nf++] = lines[l].face;
+			spoken++;
+		}
+		unknown += lines[l].face < 0;
+	}
+	qsort(faces, nf, sizeof *faces, cmp_i32);
+	int u = 0, plated = 0;
+	for (int k = 0; k < nf; k++)
+		if (!u || faces[u - 1] != faces[k]) {
+			faces[u++] = faces[k];
+			plated += scene_plate(faces[k]) != NULL;
+		}
+	free(faces);
+	cJSON_AddNumberToObject(o, "scenes", s->scenes);
+	cJSON_AddNumberToObject(o, "pages", s->pages);
+	cJSON_AddNumberToObject(o, "lines", s->lines);
+	cJSON_AddNumberToObject(o, "commands", s->commands);
+	cJSON_AddNumberToObject(o, "steps", steps);
+	cJSON_AddNumberToObject(o, "page_steps", pages);
+	cJSON_AddNumberToObject(o, "tests", tests);
+	cJSON_AddNumberToObject(o, "choice_rows", choices);
+	cJSON_AddNumberToObject(o, "pictures", pics);
+	cJSON_AddNumberToObject(o, "pictures_found", pics_found);
+	cJSON_AddNumberToObject(o, "audio", audio);
+	cJSON_AddNumberToObject(o, "audio_found", audio_found);
+	cJSON_AddItemToObject(o, "not_found", missing);
+	cJSON_AddNumberToObject(o, "lines_with_a_face", spoken);
+	cJSON_AddNumberToObject(o, "lines_face_from_code", unknown);
+	cJSON_AddNumberToObject(o, "faces", u);
+	cJSON_AddNumberToObject(o, "faces_with_a_plate", plated);
+	cJSON_AddNumberToObject(o, "unread", unread);
+	cJSON_AddNumberToObject(o, "unread_ops", unread_ops);
+	cJSON_AddNumberToObject(o, "list_ms", (int)(s->ms * 10 + 0.5) / 10.0);
+	cJSON_AddNumberToObject(o, "read_ms", (int)(ms * 10 + 0.5) / 10.0);
+	cJSON_AddNumberToObject(o, "longest_ms", (int)(worst * 100 + 0.5) / 100.0);
+	cJSON_AddNumberToObject(o, "mb", (int)(s->mb * 10 + 0.5) / 10.0);
+	if (unread_ops) {
+		snprintf(buf, sizeof buf, "events: %d instructions the scene reader does not follow", unread_ops);
+		cJSON_AddItemToArray(failures, cJSON_CreateString(buf));
+	}
+	return o;
+}
+
 /* --table NAME --out FILE.tsv: one table of the game's for a script; NAME as data_find takes it,
  * "list" for the tables' names. */
 int run_table(const char *dir, const char *name, const char *out)
@@ -664,6 +788,123 @@ int run_table(const char *dir, const char *name, const char *out)
 	}
 	printf("%s: %d rows, %d columns\n", DATA.t[i].name, DATA.t[i].nrows, DATA.t[i].ncols);
 	fflush(stdout);
+	return 0;
+}
+
+/* --scene NAME: a scene of the game's (the Events tab's) as text, a line a step; list: a line a scene. */
+int run_scene(const char *dir, const char *name, const char *out)
+{
+	if (!game_open(dir)) {
+		fprintf(stderr, APP_EXE ": could not open the game in %s: %s\n", dir, G.errors);
+		return 1;
+	}
+	const struct scene_stats *s = scenes_read();
+	if (!s->read) {
+		fprintf(stderr, APP_EXE ": %s\n", s->error);
+		return 1;
+	}
+	if (!strcmp(name, "list")) {
+		/* a line a scene: its name, its source file, its pages and lines */
+		for (int i = 0; i < scenes_count(); i++) {
+			const struct scene_info *si = scene_get(i);
+			printf("%s\t%s\t%d\t%d\n", si->name, si->file, si->pages, si->lines);
+		}
+		printf("(%d scenes, %d pages, %d lines, %d commands of the profile's, %.1f ms, %.1f MB)\n", s->scenes, s->pages,
+		       s->lines, s->commands, s->ms, s->mb);
+		fflush(stdout);
+		return 0;
+	}
+	if (!strcmp(name, "all")) {
+		/* every scene read: the steps by kind, what was not read, the calls the profile does not name;
+		   with --out, each statement not read too */
+		static const char *const kinds[] = { "page", "step", "call", "if", "else", "loop", "switch", "case", "break",
+		                                     "continue", "return", "code" };
+		int counts[12] = { 0 }, unread = 0, unread_ops = 0, steps = 0;
+		double ms = 0, worst = 0;
+		int nf = 0, most = 0, most_at = -1;
+		struct named { const char *name; int n; } *calls = NULL;
+		FILE *f = out ? file_open_utf8(out, "wb") : NULL;
+		for (int i = 0; i < scenes_count(); i++) {
+			struct scene_doc *d = scene_read(i);
+			for (int k = 0; k < d->n; k++) {
+				const struct scene_step *st = &d->steps[k];
+				counts[st->kind]++;
+				if (st->kind == SS_CALL) {
+					const char *fn = st->fn >= 0 ? code_function_name(st->fn) : "(a library's or the system's)";
+					int c;
+					for (c = 0; c < nf && strcmp(calls[c].name, fn); c++)
+						;
+					if (c == nf) {
+						calls = xrealloc(calls, (nf + 1) * sizeof *calls);
+						calls[nf].name = fn;
+						calls[nf++].n = 0;
+					}
+					calls[c].n++;
+				}
+				if (f && st->unread)
+					fprintf(f, "%s\t%s\n", scene_get(i)->name, st->text ? st->text : "(code)");
+			}
+			steps += d->n;
+			unread += d->unread;
+			unread_ops += d->unread_ops;
+			ms += d->ms;
+			worst = d->ms > worst ? d->ms : worst;
+			if (d->n > most) {
+				most = d->n;
+				most_at = i;
+			}
+			scene_doc_free(d);
+		}
+		if (f)
+			fclose(f);
+		for (int a = 0; a < nf; a++)
+			for (int b = a + 1; b < nf; b++)
+				if (calls[b].n > calls[a].n) {
+					struct named t = calls[a];
+					calls[a] = calls[b];
+					calls[b] = t;
+				}
+		for (int a = 0; a < nf && a < 40; a++)
+			printf("call\t%s\t%d\n", calls[a].name, calls[a].n);
+		for (int k = 0; k < 12; k++)
+			printf("%s\t%d\n", kinds[k], counts[k]);
+		printf("(%d scenes, %d steps, %d statements not read, %d instructions not followed, read in %.1f ms, the "
+		       "longest %.2f ms; the most steps %d, %s)\n", scenes_count(), steps, unread, unread_ops, ms, worst, most,
+		       most_at >= 0 ? scene_get(most_at)->name : "none");
+		free(calls);
+		fflush(stdout);
+		return 0;
+	}
+	int i = scene_find(name);
+	if (i < 0) {
+		fprintf(stderr, APP_EXE ": %s has no scene %s (--scene list names them)\n", G.title, name);
+		return 1;
+	}
+	struct scene_doc *d = scene_read(i);
+	char *text = scene_doc_text(d);
+	const struct scene_info *si = scene_get(i);
+	int callers[64];
+	int nc = scene_callers(i, callers, 64);
+	char head[4096];
+	int hn = snprintf(head, sizeof head, "%s\t%s\t%d pages\t%d lines\t%d steps\t%d unread\t%d instructions not followed\t%.2f ms\n",
+	                  si->name, si->file, si->pages, si->lines, d->n, d->unread, d->unread_ops, d->ms);
+	for (int k = 0; k < nc && hn < (int)sizeof head - 300; k++)
+		hn += snprintf(head + hn, sizeof head - hn, "%s%s", k ? ", " : "started by: ", code_function_name(callers[k]));
+	if (nc)
+		snprintf(head + hn, sizeof head - hn, "\n");
+	FILE *f = out ? file_open_utf8(out, "wb") : stdout;
+	if (!f) {
+		fprintf(stderr, APP_EXE ": could not write %s\n", out);
+		return 1;
+	}
+	fputs(head, f);
+	fputs(text, f);
+	if (out)
+		fclose(f);
+	else
+		fflush(stdout);
+	free(text);
+	scene_doc_free(d);
 	return 0;
 }
 
@@ -762,6 +1003,8 @@ int run_check(const char *dir, const char *out_path)
 		if (G.rq)
 			cJSON_AddItemToObject(root, "names", check_names());
 		cJSON_AddItemToObject(root, "data", check_data());
+		if (scenes_in_profile())
+			cJSON_AddItemToObject(root, "events", check_events());
 		cJSON *font = cJSON_AddObjectToObject(root, "font");
 		cJSON_AddStringToObject(font, "file", G.font);
 		bool jp = G.font[0] && font_has_japanese(G.font);

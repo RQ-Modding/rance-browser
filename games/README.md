@@ -44,6 +44,7 @@ with `#` and an empty line are skipped.
 | `name` | a table, a key column, a name column, a kind, a word | The game's files the key column's cells name get the name column's text: kind `cg` (the CGs tab shows "name: word" as the picture's use, and searches by it), `music` (the Music tab shows the name before the file's own) or `voice` (the Voices tab shows "name: text", the word then being the column of the text). A file named by two lines keeps the first. |
 | `join` | a table of the code's, another, then a key column, the other's key column, filters and `after=COLUMN`, each optional | The other table's columns this one lacks, from the other's row for each row of this one: with no key, the call in the same function and the same block (Rance Quest's items: `Ｉ生成／データ０`'s picture and price beside `Ｉ生成／データ１`'s name); with a key, the first row of the other's whose key column (by default named as this one's) has the same text, from any function, among the rows whose column gives each filter's value (`fg=0`). The columns go after `COLUMN` of this table's, by default after the key, or at the end with none. |
 | `hide` | a table of the code's, then columns | Those columns left out (and from its TSV): a variable every call passes, a block of other functions'. |
+| `scene` | a function of the code's, a step, then its arguments' roles and its options, each optional | One of the game's scene commands, for the Events tab (below): the step it is, its arguments' roles in order separated by spaces (`-` for one not shown), its options separated by spaces. A command the game's code lacks is skipped. |
 
 A link says what a column's cells name, for the cells the browser does not find by themselves:
 
@@ -83,6 +84,35 @@ as `NAME (returns)`. A function picked there, or named by a `table` line, is a t
 `rance-browser --table functions` prints each with its rows, `--table list` the walk's counts, and
 `--check`'s `data.code` the same counts; an instruction the walk does not know fails the check.
 
+## The game's scenes
+
+A profile with a `scene` line whose step is `begin` has the Events tab. The browser reads the game's
+code when the tab first opens, and each function that calls that command is a scene (Rance Quest's
+`ADVON`, 1,323 of them). A scene is read as the game runs it: the `scene` lines say which calls are
+its steps and what their arguments are, and every other call and the code around them (a test, a
+loop, a switch, an assignment) are shown as the code writes them. A statement the reader cannot read
+is a `code` line, never a guess.
+
+The steps the Events tab knows by their name:
+
+| Step | The command | Roles and options it reads |
+| --- | --- | --- |
+| `begin` | opens the message window: the functions that call it are the scenes | |
+| `say`, `think`, `narrate` | a page's frame: who speaks, with a face, or the narration | `face` (a CG by its number: the page's picture), `name` (the plate it shows; an empty text: the `plate` line's); options `page`, `hide_face` (the face not shown), `paper` |
+| `wait`, `show` | ends a page: waits for a click, or shows it and goes on | |
+| `br` | a line break in the page | |
+| `text` | text the code works out | `text` |
+| `plate` | registers a face's name plate (Rance Quest's `顔登録`): its calls give each face its name | `face`, `name` |
+| `choice_row` | a choice's row | `id`, `text`, `sound` |
+| any other | a step with its arguments | `cg`, `wallpaper`, `background`, `portrait`, `mini` (a CG: its picture, opened in the CGs tab), `track` (music, ▶ plays it), `sound` (a sound, ▶ plays it), any other word shown before the value |
+
+A page is the text between two `wait` or `show` steps, with the frame before it; its number counts
+the pages from the scene's start, as the game shows them. `rance-browser --scene NAME` prints a scene
+as text, `--scene list` a line a scene, `--scene all` the counts of every scene's steps and the calls
+the profile does not name (the ones worth a `scene` line), and `--check`'s `events` the counts, the
+pictures, tracks and sounds found, and the statements not read; an instruction the reader does not
+follow fails the check.
+
 ## Checking a game
 
 1. Run `rance-browser --check --game "<the game's folder>"`. It prints the counts as JSON and ends
@@ -96,3 +126,6 @@ as `NAME (returns)`. A function picked there, or named by a `table` line, is a t
    (`rance-browser --table list` prints a line a table with those counts). For a game that writes its
    data in its code, look through All functions for the functions called once per monster, item or
    character, and give those a `table` line, their columns `column` lines and links.
+6. For its scenes, give its commands `scene` lines, then read `--scene all`: the calls it names most
+   are the commands still to describe, and its statements not read (written with `--out`) should be
+   none.

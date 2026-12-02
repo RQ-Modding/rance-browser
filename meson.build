@@ -104,7 +104,7 @@ core_deps = [sdl2, sndfile, zlib, libm, gl, png, libsys4_dep]
 rance_core_lib = static_library('rance_core',
     ['src/core/core.c', 'src/core/game.c', 'src/core/games.c', 'src/core/sets.c',
      'src/core/pics.c', 'src/core/player.c', 'src/core/mixer.c', 'src/core/swf.c',
-     'src/core/swf_check.c', 'src/core/flash_player.c', 'src/core/cJSON.c', 'src/core/rq_pixels.c', 'src/core/data.c', 'src/core/code.c',
+     'src/core/swf_check.c', 'src/core/flash_player.c', 'src/core/cJSON.c', 'src/core/rq_pixels.c', 'src/core/data.c', 'src/core/code.c', 'src/core/scenes.c',
      games_c, rq_ids_c, rq_pictures_c, rq_models_c, rq_effects_c],
     c_args : c_warnings + ['-DCIMGUI_NO_EXPORT'],
     include_directories : [core_inc, cimgui_inc],
@@ -165,7 +165,7 @@ browser_version = meson.project_version()
 build_note = get_option('build_note')
 
 browser_src = ['src/main.c', 'src/ui.c', 'src/win.c', 'src/check.c', 'src/export.c',
-     'src/tab_pictures.c', 'src/tab_flash.c', 'src/tab_audio.c', 'src/tab_names.c', 'src/tab_data.c', 'src/tab_3d.c',
+     'src/tab_pictures.c', 'src/tab_flash.c', 'src/tab_audio.c', 'src/tab_names.c', 'src/tab_data.c', 'src/tab_events.c', 'src/tab_3d.c',
      'src/mod_model.c', 'src/mod_effect.c', rq_lua_lines_c]
 # The exe's icon (res/rance-browser.ico, from res/rance-browser.png).
 if host_machine.system() == 'windows'

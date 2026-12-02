@@ -48,6 +48,7 @@ Each tab appears when the game has that kind of file.
 | **Dungeon textures** | Each dungeon's walls, floors, ceilings, stairs, doors, sky and light maps (Rance VI). | a `.dlf` file |
 | **Names** | Rance Quest only: RQ MOD's names, with a picture where one is known (a monster's is its 3D model, which opens in the 3D tab). | built in |
 | **Data** | The game's tables as rows and columns: monsters, items, skills, cards, dungeons, music, the CG mode (Rance 01 and 03), fight backgrounds, rooms and map objects (Rance Quest), characters and actions (Rance VI); Rance Quest's monsters, items, skills, characters and quests from its code; every game's functions with their calls. A cell that names a picture, a track, a voice or a 3D model shows it and opens it in its tab. Each table saves as TSV. | `<game>.ex`, `Data\*.acx`, `Data\MonsterInfo.txt` in `ReignData.red`, `<game>.ain` |
+| **Events** | Rance Quest's scenes, read from its code: each page with the speaker's face and name and its lines, the pictures, music and sounds it puts up, a choice's rows, the tests around them; a search over the names, the speakers and the text. | `<game>.ain` |
 
 Every picture saves as PNG, alone or all the ones a search shows at once. Music and sounds save as the
 OGG the game stores. A picture whose see-through is kept in a separate mask (Rance VI's battle
@@ -242,6 +243,31 @@ The tables are read when the tab first opens (Rance Quest's 9 files in about 13 
 in 56 to 77 ms and its 24 tables of the code made in 13 more), or when the game opens for a game whose
 profile names files from them (Rance 03's 132 in 60 to 80 ms; its code is read when the tab opens).
 
+### The game's scenes
+
+The **Events** tab lists Rance Quest's scenes, read from its code (`RanceQuest.ain`, once, when the tab
+first opens): each function that opens the message window is a scene, 1,323 of them, listed by their
+names' first part (`カオル` > `出会い`) with their pages. The search above the list finds the scenes
+whose name has the text or in which someone whose name plate has it speaks ("Kaoru"), and every line
+of every page that has it, with its scene and page; a line picked opens its scene at that page.
+
+A scene shows its steps in the order the game runs them:
+
+- each page with its number, the speaker's face (its CG) and name plate, or "Narration", and its
+  lines as the game breaks them;
+- the pictures it puts up (a background, a wallpaper, a standing picture, an event CG) with their
+  thumbnails, a click opening one in the CGs tab;
+- music and sounds with ▶, which plays them as the game would (■ stops the music);
+- a choice with its rows, and the variable its answer goes into;
+- the game's other calls with their arguments, and the code around them as the code writes it: a test
+  with its branches indented, a loop, a switch and its cases, an assignment. What the reader cannot
+  read shows as a `code` line, never a guess.
+
+Above the steps: the scene's source file, its pages and lines, and the functions that start it (a
+click opens one that is itself a scene). **Copy the scene as text** copies it as `--scene` prints it.
+Which calls are a scene's steps, and what their arguments mean, comes from the game's profile
+(`games/README.md`, its `scene` lines), so another game's commands can follow. Nothing is written.
+
 ### On the command line
 
 ```
@@ -250,6 +276,7 @@ rance-browser --check [--game DIR] [--out FILE]
 rance-browser --table NAME --out FILE.tsv [--game DIR]
 rance-browser --table list [--game DIR]
 rance-browser --table functions [--game DIR]
+rance-browser --scene NAME|list|all [--out FILE] [--game DIR]
 rance-browser --check-model FILE [--game DIR] [--animations-for MODEL | --room | --layout | --background]
               [--export-room OUT.glb] [--out FILE.json]
 rance-browser --shot TAB FILE.png [--game DIR] [--select N|NAME] [--grid] [--frame N] [--file PATH]
@@ -278,7 +305,9 @@ rance-browser --recolor FILE.png OUT.rgba HUE[,SATURATION[,LIGHTNESS]]
   every track's loop and every sound, the first, middle and last voice of each folder, checks every
   Flash file and plays it to its end, reads every 3D model and motion and draws each model through
   its motions and each texture's UV map, reads every table of the Data tab and counts the cells
-  that find the file they name, and prints the counts as JSON (exit 1 when something failed).
+  that find the file they name, reads every scene of the Events tab and counts its pages, steps, the
+  pictures, tracks and sounds that find their file and the statements not read, and prints the
+  counts as JSON (exit 1 when something failed).
 - `--check-model FILE` reads a model of a mod's own (`.glb`, or `.gltf` with its files beside it) as
   RQ MOD reads it and prints each error and note, what the model holds and the animation each moment
   of a fight plays; with the game found, it also draws the model through every frame of each
@@ -310,7 +339,10 @@ rance-browser --recolor FILE.png OUT.rgba HUE[,SATURATION[,LIGHTNESS]]
   names and the Lua lines (`effect` in the JSON); with the game found, it is played on the Cockroach
   in a fight, every frame drawn. The exit code is 3 when RQ MOD would refuse it.
 - `--shot` draws one tab without a window and saves it: `cgs`, `flash`, `music`, `sounds`, `voices`,
-  `3d`, `textures`, `pictures`, `dungeons`, `names` or `data`. In the Data tab, `--select` takes a
+  `3d`, `textures`, `pictures`, `dungeons`, `names`, `data` or `events`. In the Events tab, `--select`
+  takes a scene by its place in the code's order (from 0) or its function's name (`カオル／出会い`),
+  and `--search TEXT` searches as the tab does,
+  showing the first line's scene at its page when no scene is named. In the Data tab, `--select` takes a
   table's place in the list (from 0), its name or its title (`Monsters`), and `--search TEXT` keeps
   the rows that have TEXT in a cell; its first row is picked. In the Flash tab, `--select` also takes a file's name,
   `--frame` the frame to draw (from 1) and `--file` a file from disk. In the 3D tab, `--select` takes

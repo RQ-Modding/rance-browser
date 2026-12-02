@@ -13,9 +13,11 @@
  * block of a call's: a call that reads the variable shows the number). A value the walk cannot follow
  * is "(code)", never a wrong number; an instruction it does not know ends its walk of that function.
  *
- * Read once, when the Data tab first opens; the .ain stays open for its names, its code freed after
- * the walk. Each function's calls (and its answers, as "NAME (returns)") are made into a table of DATA
- * when asked for (the profile's when the tables are read). Nothing is written. */
+ * Read once, when the Data or the Events tab first opens; the .ain stays open for its names, its code
+ * freed after the walk but for the scenes' (the functions that call a command the profile's scene
+ * lines mark "begin", kept for scenes.c). Each function's calls (and its answers, as "NAME (returns)")
+ * are made into a table of DATA when asked for (the profile's when the tables are read). Nothing is
+ * written. */
 #include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -71,6 +73,15 @@ static struct {
 	int norder;
 	int *table;             /* per table, its index in DATA, or -1 */
 	char **names;           /* per table, an answers table's name, "NAME (returns)" */
+	/* per function, while the code is read: its code's first address, the one after its ENDFUNC, its
+	   source file (ain->filenames) */
+	uint32_t *fstart, *fend;
+	int32_t *ffile;
+	/* the scenes, in the code's order, with their code */
+	struct kept_scene { int fn, file; uint32_t base, size; size_t off; } *scenes;
+	int nscenes;
+	uint8_t *scode;
+	size_t scode_size;
 } C;
 
 static char *to_utf8(const char *s)
@@ -420,6 +431,11 @@ static void switch_cases(struct walk *w, int s, const struct tok *v, const uint8
 	w->case_var = v->v;
 }
 
+static char *tok_text(const struct call *c, int slot);
+static int rows_of(int f);
+static const struct call *row_call(int f, int r);
+int code_function(const char *name);
+
 static void walk_code(void)
 {
 	struct ain *ain = C.ain;
@@ -446,6 +462,8 @@ static void walk_code(void)
 	struct walk w = { .fn = -1 };
 	begin_function(&w, -1);
 	bool lost = false;      /* an instruction not known: skip to the next function */
+	/* the functions begun since the last end of a source file */
+	int *unfiled = NULL, nunfiled = 0;
 	for (size_t p = 0; p + 2 <= size; ) {
 		int op = c[p] | c[p + 1] << 8;
 		if (op >= NR_OPCODES) {
@@ -463,6 +481,23 @@ static void walk_code(void)
 			int fn = at32(arg);
 			begin_function(&w, fn >= 0 && fn < ain->nr_functions ? fn : -1);
 			lost = false;
+			if (w.fn >= 0) {
+				C.fstart[w.fn] = next;
+				unfiled = xrealloc(unfiled, (nunfiled + 1) * sizeof *unfiled);
+				unfiled[nunfiled++] = w.fn;
+			}
+			p = next;
+			continue;
+		}
+		if (op == ENDFUNC) {
+			int fn = at32(arg);
+			if (fn >= 0 && fn < ain->nr_functions)
+				C.fend[fn] = next;
+		} else if (op == _EOF) {
+			int file = at32(arg);
+			for (int k = 0; k < nunfiled; k++)
+				C.ffile[unfiled[k]] = file >= 0 && file < ain->nr_filenames ? file : -1;
+			nunfiled = 0;
 			p = next;
 			continue;
 		}
@@ -676,6 +711,53 @@ static void walk_code(void)
 	free(w.labels);
 	free(w.cases);
 	free(targets);
+	free(unfiled);
+}
+
+/* The functions that call a command the profile's "scene COMMAND begin" lines name (Rance Quest's
+ * ADVON, which opens the message window): their code kept, in the code's order, for scenes.c. */
+static int cmp_scene(const void *a, const void *b)
+{
+	uint32_t x = ((const struct kept_scene *)a)->base, y = ((const struct kept_scene *)b)->base;
+	return (x > y) - (x < y);
+}
+
+static void keep_scenes(void)
+{
+	const struct profile *p = G.prof;
+	bool *begin = xcalloc(C.nf + 1, 1), any = false;
+	for (int l = 0; p && l < p->ndata; l++) {
+		const struct prof_line *pl = &p->data[l];
+		if (strcmp(pl->key, "scene") || pl->n < 2 || strcmp(pl->v[1], "begin"))
+			continue;
+		int fn = code_function(pl->v[0]);
+		if (fn >= 0)
+			begin[fn] = any = true;
+	}
+	if (!any) {
+		free(begin);
+		return;
+	}
+	bool *scene = xcalloc(C.nf + 1, 1);
+	for (int i = 0; i < C.ncalls; i++)
+		if (C.calls[i].callee < C.nf && begin[C.calls[i].callee] && C.calls[i].caller >= 0)
+			scene[C.calls[i].caller] = true;
+	size_t total = 0;
+	for (int f = 0; f < C.nf; f++)
+		if (scene[f] && C.fend[f] > C.fstart[f] && C.fend[f] <= C.ain->code_size) {
+			C.scenes = xrealloc(C.scenes, (C.nscenes + 1) * sizeof *C.scenes);
+			C.scenes[C.nscenes++] = (struct kept_scene){ f, C.ffile[f], C.fstart[f], C.fend[f] - C.fstart[f], 0 };
+			total += C.fend[f] - C.fstart[f];
+		}
+	qsort(C.scenes, C.nscenes, sizeof *C.scenes, cmp_scene);
+	C.scode = xmalloc(total ? total : 1);
+	for (int i = 0; i < C.nscenes; i++) {
+		C.scenes[i].off = C.scode_size;
+		memcpy(C.scode + C.scode_size, C.ain->code + C.scenes[i].base, C.scenes[i].size);
+		C.scode_size += C.scenes[i].size;
+	}
+	free(scene);
+	free(begin);
 }
 
 /* ---- the tables: a function's calls (f < nf), or its answers (nf + the function) ---- */
@@ -745,8 +827,20 @@ const struct code_stats *code_read(void)
 	}
 	C.s.read = true;
 	C.s.functions = C.nf = C.ain->nr_functions;
+	C.fstart = xcalloc(C.nf + 1, sizeof *C.fstart);
+	C.fend = xcalloc(C.nf + 1, sizeof *C.fend);
+	C.ffile = xmalloc((C.nf + 1) * sizeof *C.ffile);
+	for (int f = 0; f <= C.nf; f++)
+		C.ffile[f] = -1;
 	walk_code();
-	/* the code itself is not needed after the walk (its names, strings and variables are) */
+	keep_scenes();
+	free(C.fstart);
+	free(C.fend);
+	free(C.ffile);
+	C.fstart = C.fend = NULL;
+	C.ffile = NULL;
+	/* the code itself is not needed after the walk (its names, strings and variables are; the scenes'
+	   code is kept apart) */
 	free(C.ain->code);
 	C.ain->code = NULL;
 	C.ain->code_size = 0;
@@ -789,7 +883,90 @@ const struct code_stats *code_read(void)
 	C.s.mb = ((double)C.capcalls * sizeof *C.calls + (double)C.captoks * sizeof *C.toks +
 	          (double)(C.ncalls + 1) * sizeof *C.by_callee + (double)(nt + 1) * (3 * sizeof(int) + sizeof(char *))) /
 	         (1024 * 1024);
+	C.s.scenes = C.nscenes;
+	C.s.scene_mb = ((double)C.scode_size + (double)C.nscenes * sizeof *C.scenes) / (1024 * 1024);
 	return &C.s;
+}
+
+/* ---- for scenes.c ---- */
+
+struct ain *code_ain(void)
+{
+	return C.s.read ? C.ain : NULL;
+}
+
+int code_function(const char *name)
+{
+	if (!C.ain || !name || !name[0])
+		return -1;
+	char *copy = xstrdup(name);   /* ain_get_function cuts a "#N" off in place */
+	int fn = ain_get_function(C.ain, copy);
+	free(copy);
+	return fn >= 0 && fn < C.nf ? fn : -1;
+}
+
+const char *code_function_name(int fn)
+{
+	return C.s.read && fn >= 0 && fn < C.nf ? C.ain->functions[fn].name : "";
+}
+
+int code_callers(int fn, int *out, int max)
+{
+	if (!C.s.read || fn < 0 || fn >= C.nf)
+		return 0;
+	int n = 0;
+	for (int r = 0; r < rows_of(fn); r++) {
+		int caller = row_call(fn, r)->caller;
+		bool seen = caller < 0;
+		for (int k = 0; k < n && !seen; k++)
+			seen = out[k] == caller;
+		if (!seen && n < max)
+			out[n++] = caller;
+	}
+	return n;
+}
+
+int code_ncalls(int fn)
+{
+	return C.s.read && fn >= 0 && fn < C.nf ? rows_of(fn) : 0;
+}
+
+bool code_call_int(int fn, int i, int slot, int32_t *v)
+{
+	if (i < 0 || i >= code_ncalls(fn))
+		return false;
+	const struct call *c = row_call(fn, i);
+	if (slot < 0 || slot >= c->nargs || C.toks[c->arg + slot].kind != TK_INT)
+		return false;
+	*v = C.toks[c->arg + slot].v;
+	return true;
+}
+
+char *code_call_text(int fn, int i, int slot)
+{
+	if (i < 0 || i >= code_ncalls(fn))
+		return xstrdup("");
+	const struct call *c = row_call(fn, i);
+	if (slot < 0 || slot >= c->nargs)
+		return xstrdup("");
+	return tok_text(c, slot);
+}
+
+int code_nscenes(void)
+{
+	return C.nscenes;
+}
+
+const uint8_t *code_scene(int i, int *fn, uint32_t *base, uint32_t *size, const char **file)
+{
+	if (i < 0 || i >= C.nscenes)
+		return NULL;
+	const struct kept_scene *k = &C.scenes[i];
+	*fn = k->fn;
+	*base = k->base;
+	*size = k->size;
+	*file = k->file >= 0 ? C.ain->filenames[k->file] : "";
+	return C.scode + k->off;
 }
 
 int code_count(void)

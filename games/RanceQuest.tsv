@@ -250,3 +250,56 @@ table	kern256	Kerning, font 256
 table	kern257	Kerning, font 257
 table	kern258	Kerning, font 258
 table	kern258-18	Kerning, font 258 at 18
+
+# The scenes (the Events tab): a command of the game's scenes, the step of a scene file it is (or
+# begin, end, seen, wait, show, br, text, choice_begin, choice_row, choice_line, plate), what its
+# arguments are (a word each, - for one not shown) and its options (page, hide_face, paper).
+scene	ADVON	begin
+scene	ADVOFF	end
+scene	EV	seen	name flag
+scene	イベント	seen	flag
+scene	セリフ	say	face name
+scene	セリフ／総合	say	chara
+scene	セリフＥ	say	face name	page
+scene	セリフ２	say	face name	hide_face
+scene	思考	think	face name
+scene	思考Ｅ	think	face name	page
+scene	思考２	think	face name	hide_face
+scene	ト書き	narrate
+scene	ト書きＥ	narrate	-	page
+scene	ト書き_paper	narrate	-	paper
+scene	A	wait
+scene	AA	wait
+scene	B	show
+scene	R	br
+scene	S	text	text
+scene	枠消去	clear_text
+scene	字速度	speed	ms
+scene	壁紙表示	wallpaper	cg effect time
+scene	マスク壁紙表示	mask_wallpaper	cg effect time
+scene	背景表示	background	cg effect time name flag
+scene	背景イン	background_in	cg time name flag
+scene	背景アウト	background_out	time
+scene	立ち絵表示	portrait	cg effect time
+scene	ミニイベント表示	mini	cg effect time
+scene	イベントＣＧ表示	cg	cg effect time
+scene	セット表示	set	wallpaper background portrait mini
+scene	エフェクトセット表示	set	effect wallpaper background portrait mini cg
+scene	黒画面	black	effect time
+scene	白画面	white	effect time
+scene	画面消去	clear
+scene	画面フラッシュ	flash	time
+scene	全画面揺れ	shake	mode flag
+scene	顔揺れ	shake_face	mode flag
+scene	立ち絵揺れ	shake_portrait	mode flag
+scene	音楽	music	track effect time
+scene	効果音	sound	sound
+scene	Ｒ８ジングル	jingle	sound wait
+scene	地図点滅	world_map	place text x y
+scene	キー待ち_クリック	wait_click
+scene	選択初期	choice_begin
+scene	選択_位置設定	choice_begin	x y
+scene	選択_項目追加	choice_row	id text r g b comment sound
+scene	選択_区切り追加	choice_line
+scene	選択_実行	choice	cancel effect speed auto
+scene	顔登録	plate	face name tone

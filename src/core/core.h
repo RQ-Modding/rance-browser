@@ -332,6 +332,8 @@ struct code_stats {
 	int unknown_ops;   /* instructions the walk did not know (it stops the function there) */
 	double ms;         /* the reading and the walk */
 	double mb;         /* the calls and their arguments kept (the .ain's own not counted) */
+	int scenes;        /* the scenes found (the functions that call a scene command marked begin) */
+	double scene_mb;   /* their code, kept for scenes.c */
 	char error[256];
 };
 const struct code_stats *code_read(void);   /* once; .read false when the game has no .ain */
@@ -341,6 +343,109 @@ int code_place(const char *name);           /* a table's place in that list, or 
 int code_table(int i);                      /* its rows as a table of DATA, made once: its index */
 int code_table_of(int i);                   /* that table's index if made, else -1 */
 void code_profile_tables(void);             /* the functions the profile names, as tables */
+/* For scenes.c: the .ain read (its names, messages, strings and variables; its code freed), or NULL. */
+struct ain;
+struct ain *code_ain(void);
+int code_function(const char *name);        /* a function by its name (UTF-8), or -1 */
+const char *code_function_name(int fn);     /* its name, UTF-8 ("" for none) */
+int code_callers(int fn, int *out, int max);   /* the functions that call fn, each once, in the code's order */
+int code_ncalls(int fn);                    /* fn's calls, in the code's order */
+bool code_call_int(int fn, int i, int slot, int32_t *v);   /* the i-th call's argument slot, when a number */
+char *code_call_text(int fn, int i, int slot);            /* the same as a table's cell shows it (to free) */
+int code_nscenes(void);                     /* the scenes' functions kept, in the code's order */
+/* The i-th's code (its first address base, size bytes), its function and its source file ("" for none). */
+const uint8_t *code_scene(int i, int *fn, uint32_t *base, uint32_t *size, const char **file);
+
+/* ---- the game's scenes (scenes.c): the Events tab ---- */
+
+/* A profile's "scene COMMAND STEP [ROLES [OPTIONS]]" line: a command of the game's scenes, the step of a
+ * scene file it is ("say", "background", "music", "wait"; "begin", "seen", "plate" and the like for
+ * what a scene file has no step for), its arguments' roles in order ("face", "name", "cg", "track",
+ * "sound", "effect", "time"; "" for one not shown) and its options ("page", "hide_face", "paper"). */
+#define SCENE_MAX_ROLES 16
+struct scene_cmd {
+	const char *name;
+	const char *step;
+	int fn;
+	const char *roles[SCENE_MAX_ROLES];
+	int nroles;
+	const char *opts[4];
+	int nopts;
+};
+const struct scene_cmd *scene_cmd(int c);
+int scene_role(const struct scene_cmd *c, const char *role);   /* its argument's place, or -1 */
+bool scene_opt(const struct scene_cmd *c, const char *opt);
+
+/* A scene: a function of the code that calls a command marked begin (Rance Quest's ADVON). */
+struct scene_info {
+	int fn;
+	const char *name;     /* its function's name, UTF-8: "カオル／出会い" */
+	const char *file;     /* its source file, or "" */
+	int pages;            /* its text's pages: each ended by a wait, and text after the last */
+	int lines;            /* its text's lines (the game's messages) */
+	int first_line;       /* its first in scene_lines */
+};
+/* A line of a scene's text: a message of the .ain and its page, for the search. */
+struct scene_line {
+	int msg;
+	int page;             /* from 1 */
+	int32_t face;         /* its frame's face: 0 none (narration), -1 one the code works out */
+};
+struct scene_stats {
+	bool read;
+	int scenes, pages, lines;
+	int commands;         /* the profile's scene lines the code has */
+	double ms;            /* the list read (the code's reading not counted) */
+	double mb;            /* the scenes' code and the list kept */
+	char error[256];
+};
+bool scenes_in_profile(void);                  /* the profile names a command that begins a scene */
+const struct scene_stats *scenes_read(void);   /* once: reads the code first */
+int scenes_count(void);
+const struct scene_info *scene_get(int i);
+const struct scene_line *scene_lines(void);
+const char *scene_message(int msg);           /* a message's text, UTF-8 */
+int scene_find(const char *name);             /* a scene by its function's name, or -1 */
+int scene_callers(int i, int *out, int max);  /* the functions that start it */
+const char *scene_plate(int32_t face);        /* a face's name plate (the profile's plate command), or NULL */
+
+/* A scene's step: a page of text, a command of the profile's, another call, or the code around them. */
+enum { SS_PAGE, SS_STEP, SS_CALL, SS_IF, SS_ELSE, SS_LOOP, SS_SWITCH, SS_CASE, SS_BREAK, SS_CONTINUE, SS_RETURN,
+       SS_CODE };
+/* An argument: a number, a float, a text, a variable, worked out by the code, or a reference's second slot. */
+enum { SV_CODE, SV_INT, SV_FLOAT, SV_STR, SV_VAR, SV_PAD };
+struct scene_val {
+	int kind;
+	int32_t v;            /* SV_INT; SV_FLOAT's bits */
+	char *text;           /* as the code writes it (a text without its quotes); never NULL */
+};
+struct scene_step {
+	int kind;
+	int depth;            /* the blocks it is in (if, else, loop, switch, case) */
+	int cmd;              /* SS_STEP: its command (scene_cmd); SS_PAGE: its frame's; else -1 */
+	int fn;               /* the function called (SS_PAGE: its frame's), or -1 */
+	struct scene_val *args;
+	int nargs;
+	char *text;           /* SS_PAGE: its lines, split by \n; else the code (NULL: "(code)") */
+	char *into;           /* the variable a call's answer goes into, or NULL */
+	int page;             /* the page it is on, from 1 (1 + the waits before it) */
+	int frame;            /* SS_PAGE: its frame's step (say, think, narrate), or -1 */
+	int wait;             /* SS_PAGE: the command that ended it (wait or show), or -1 */
+	int msg0, msg1;       /* SS_PAGE: its first and last message, or -1 */
+	bool used;            /* a frame's step that a page shows */
+	bool unread;          /* a statement the reader could not read (counted in the doc's unread) */
+};
+struct scene_doc {
+	int scene;
+	struct scene_step *steps;
+	int n;
+	int unread;           /* statements read as "(code)" */
+	int unread_ops;       /* instructions the reader does not follow */
+	double ms;
+};
+struct scene_doc *scene_read(int i);          /* a scene's steps; free with scene_doc_free */
+void scene_doc_free(struct scene_doc *d);
+char *scene_doc_text(const struct scene_doc *d);   /* its steps as text, a line each, indented (to free) */
 
 /* ---- the picture sets (sets.c) ---- */
 

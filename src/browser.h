@@ -17,6 +17,7 @@
 
 int run_check(const char *dir, const char *out_path);
 int run_table(const char *dir, const char *name, const char *out);
+int run_scene(const char *dir, const char *name, const char *out);
 bool font_has_japanese(const char *path);
 /* --decode FILE.png OUT.rgba: RQ MOD's PNG reader (rq_pixels), or libsys4's (libsys4 true); the raw
  * RGBA written to out and "WxH alpha=0|1" printed. 0, or 1 with the reason on stderr. */
@@ -99,7 +100,7 @@ void win_last_dir(const char *path);   /* remember the folder of a saved file */
 /* ---- the tabs ---- */
 
 enum tab { TAB_CGS, TAB_FLASH, TAB_MUSIC, TAB_SOUNDS, TAB_VOICES, TAB_3D, TAB_TEXTURES, TAB_PICTURES,
-           TAB_DUNGEONS, TAB_NAMES, TAB_DATA, TAB_COUNT };
+           TAB_DUNGEONS, TAB_NAMES, TAB_DATA, TAB_EVENTS, TAB_COUNT };
 extern const char *const tab_keys[TAB_COUNT];
 bool tab_shown(int tab);   /* the game has this kind of file */
 
@@ -153,6 +154,9 @@ void names_select(int kind);
 /* The Data tab (tab_data.c): the game's tables. */
 void tab_data(void);
 bool data_select(int i, const char *name, const char *search);   /* --shot data; false: no such table */
+/* The Events tab (tab_events.c): the game's scenes. */
+void tab_events(void);
+bool events_select(int at, const char *name, const char *search);   /* --shot events; false: no such scene */
 /* The 3D tab (tab_3d.c): the game's 3D models, drawn by the 3D view when the build has it. */
 void tab_3d(void);
 int tab3d_count(void);                     /* the game's 3D models; 0 without the 3D view */

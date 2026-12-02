@@ -5,7 +5,8 @@ Each version, newest first. A version in RQ MOD's package is named in RQ MOD's o
 ## 1.5.0 (not released)
 
 A model or a room of a mod's own opened and checked as RQ MOD reads it, the game's models read back
-so, and the export's files kept whole through Blender.
+so, and the export's files kept whole through Blender; the game's tables in the Data tab and Rance
+Quest's scenes in the Events tab, read from its code.
 
 - **A model of a mod's own** (a `.glb`, or a `.gltf` with its files beside it) opens in the 3D tab:
   **Open a model file (.glb, .gltf)...** at the top of the list, a file dropped on the window, or its
@@ -334,6 +335,49 @@ so, and the export's files kept whole through Blender.
   `.ain`'s code freed after the walk; the program's peak 51 MB against 18 at `--table list`. A table
   made when picked: the largest, `A`'s 72,989 calls, about 35 ms. All functions' list clipped; its
   search over 12,531 names 2.5 to 3.4 ms at a change of its text.
+- **The Events tab: the game's scenes**, read from its code, for Rance Quest. Each function that
+  opens the message window (a call of the command the profile's `scene` lines mark `begin`, Rance
+  Quest's `ADVON`) is a scene: 1,323 of them, listed by their names' first part (`カオル` >
+  `出会い`) with their pages. A search finds the scenes whose name has the text or in which someone
+  whose name plate has it speaks ("Kaoru"), and every line of every page that has it, with its scene
+  and page; a line picked opens its scene at that page, marked. A scene shows its steps in the order
+  the game runs them: each page with its number, the speaker's face (its CG) and name plate (the
+  name the call gives, or the face's from `顔登録`), or "Narration", and its lines as the game breaks
+  them; the pictures it puts up with their thumbnails, opening in the CGs tab; music and sounds with
+  ▶ on the mixer (■ stops the music); a choice's rows and the variable its answer goes into; the
+  game's other calls with their arguments; and the code around them as the code writes it: a test
+  with its branches indented, `&&` and `||`, a `for` or `while` loop, `continue` and `break`, a
+  switch and its cases, a value worked out (`c ? a : b`, a text's `%`), an assignment, `x++`. A
+  statement it cannot read would be a `code` line, never a guess: none in Rance Quest's. Above the
+  steps: the source file, the pages and lines, and the functions that start the scene, one that is a
+  scene opening it; **Copy the scene as text**. The steps of a long scene are measured once at the
+  view's width, then only those in view are drawn. Nothing is written.
+- The reader (`rance_core`'s `scenes.c`): `code.c` keeps each scene's code when it reads the `.ain`
+  (3.1 MB for Rance Quest's); a scene is walked with a stack of values instruction by instruction by
+  libsys4's table and a stack of blocks, read back into `if`, `else`, loops, switches and cases from
+  the jumps the compiler writes. Checked against a decompile of the game's code: the tests, elses,
+  loops, switches, cases, breaks and continues of 1,313 of the 1,322 scenes it has the same; the 9
+  others the same code written another way (two cases on one line, the last case's `break` left out,
+  a backward `goto` read as a loop's `continue`). An older build of Rance Quest's code, which writes
+  some uses of texts with shorthands of their own (`SH_S_ASSIGN_STR0`, `SH_LOCAL_S_REF`,
+  `SH_LOCALSREF_EQ_STR0` and the like), reads whole too.
+- The profiles' **`scene`** line (`games/README.md`): a scene command of the game's code, the step
+  it is (`begin`, `say`, `think`, `narrate`, `wait`, `show`, `br`, `text`, `plate`, `choice_row`, or
+  any other), its arguments' roles (`face`, `name`, `cg`, `background`, `track`, `sound` and others)
+  and options (`page`, `hide_face`, `paper`); Rance Quest's profile names 49 of its commands.
+- **`--scene NAME`** prints a scene as text (its callers, then a line a step), `--scene list` a line a
+  scene (its name, file, pages and lines), `--scene all` every scene read with its steps counted by
+  kind, the calls the profile does not name, most first, and the statements not read (`--out`);
+  `--shot events` takes `--select N|NAME` and `--search TEXT`. `--check`'s `events`: Rance Quest's
+  1,323 scenes, 63,509 pages, 77,907 lines and 152,952 steps, 4,470 pictures and 1,850 of 1,851
+  tracks and sounds found, 327 faces that speak (321 with a plate), none not read, and the first 20
+  files the scenes name that the game lacks (`not_found`); an instruction the reader does not follow
+  fails the check.
+- Costs of the Events tab: nothing until it opens. The game's code read as for the Data tab (56 to
+  77 ms, once for both), then the list of scenes in 4.8 to 7.3 ms, with each line's speaker; 3.4 MB
+  kept. A scene read when picked in 0.05 to 5.3 ms (every scene in 55 ms). A search over the 77,907
+  lines 6 to 15 ms at each change of its text. A frame of the largest scene (`クエスト処理／基本`,
+  6,921 steps) 4.1 ms the first time, measuring each step, then 0.05 to 0.1 ms.
 
 ## 1.4.1 (not released)
 

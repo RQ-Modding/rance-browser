@@ -18,6 +18,8 @@
 int run_check(const char *dir, const char *out_path);
 int run_table(const char *dir, const char *name, const char *out);
 int run_scene(const char *dir, const char *name, const char *out);
+int run_export_scene(const char *dir, const char *name, const char *out);
+int run_export_scenes(const char *dir, const char *out_dir);
 bool font_has_japanese(const char *path);
 /* --decode FILE.png OUT.rgba: RQ MOD's PNG reader (rq_pixels), or libsys4's (libsys4 true); the raw
  * RGBA written to out and "WxH alpha=0|1" printed. 0, or 1 with the reason on stderr. */

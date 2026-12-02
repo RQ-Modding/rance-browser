@@ -106,6 +106,13 @@ The steps the Events tab knows by their name:
 | `choice_row` | a choice's row | `id`, `text`, `sound` |
 | any other | a step with its arguments | `cg`, `wallpaper`, `background`, `portrait`, `mini` (a CG: its picture, opened in the CGs tab), `track` (music, ▶ plays it), `sound` (a sound, ▶ plays it), any other word shown before the value |
 
+An `answers FUNCTION ROLE` line names a function whose answers for each value of its first parameter
+are read from its code (the constants it assigns to its reference parameters and the one it returns,
+in each `if (no == N)` block or each case of a switch on it), for RQ Scene Editor: `places`, the world
+map's places (a number: its name, its x and its y, as Rance Quest's `世界地図データ取得` gives them)
+and `beeps`, the faces' beeps (a face: the sound it returns, then the two waits, as
+`メッセージ効果音番号` gives them; the switch's default for a face it does not name).
+
 A page is the text between two `wait` or `show` steps, with the frame before it; its number counts
 the pages from the scene's start, as the game shows them. `rance-browser --scene NAME` prints a scene
 as text, `--scene list` a line a scene, `--scene all` the counts of every scene's steps and the calls

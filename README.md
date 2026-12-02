@@ -268,6 +268,18 @@ click opens one that is itself a scene). **Copy the scene as text** copies it as
 Which calls are a scene's steps, and what their arguments mean, comes from the game's profile
 (`games/README.md`, its `scene` lines), so another game's commands can follow. Nothing is written.
 
+**Export as a scene file...** writes the scene as a scene file of RQ MOD's (the docs' "Scenes as
+files"), to start one of your own from: put it in your mod's `scenes` folder and open it in RQ Scene
+Editor, whose **New from a game scene...** makes the same file. A run of pages of one face is one
+`say` with its pages in a list (`think` and `narrate` the same), each with the game's line breaks; the
+pictures with their effect and time, the music and sounds with their numbers; a choice with its rows
+and the steps the game takes on each answer; a test on the party, an item, a cleared quest or a
+chance as that condition, any other test as a value Play can give (`game_value_1`), a text the code
+works out as `{game_text_1}`; a call of the game's with plain arguments as a `cmd` step (some change
+the save: the file's notes say so); and what a scene file cannot do as notes with the game's code.
+Its first note says that its text and pictures are the game's: for your own use, to learn from or
+rewrite. A mod ships its own work (RQ MOD's release check refuses a mod with such a file).
+
 ### On the command line
 
 ```
@@ -276,7 +288,9 @@ rance-browser --check [--game DIR] [--out FILE]
 rance-browser --table NAME --out FILE.tsv [--game DIR]
 rance-browser --table list [--game DIR]
 rance-browser --table functions [--game DIR]
-rance-browser --scene NAME|list|all [--out FILE] [--game DIR]
+rance-browser --scene NAME|list|all|answers [--out FILE] [--game DIR]
+rance-browser --export-scene NAME [--out FILE.json] [--game DIR]
+rance-browser --export-scenes DIR [--game DIR]
 rance-browser --check-model FILE [--game DIR] [--animations-for MODEL | --room | --layout | --background]
               [--export-room OUT.glb] [--out FILE.json]
 rance-browser --shot TAB FILE.png [--game DIR] [--select N|NAME] [--grid] [--frame N] [--file PATH]
@@ -379,6 +393,14 @@ rance-browser --recolor FILE.png OUT.rgba HUE[,SATURATION[,LIGHTNESS]]
   `--table list` prints a line a table: its file, name, title, rows, columns, the cells that name a
   file the browser has, and all such cells, then the code's counts; `--table functions` prints each
   function of the code's with its calls (or its answers), most first.
+- `--scene NAME` prints a scene of the Events tab as text (its callers, then a line a step), `--scene
+  list` a line a scene, `--scene all` every scene with its steps counted by kind (`--out`),
+  `--scene answers` what RQ Scene Editor reads from the code: each face's name plate, the world map's
+  places and each face's beeps (the profile's `answers` lines, `games/README.md`).
+  `--export-scene NAME` writes it as a scene file of RQ MOD's, as **Export as a scene file...** does
+  (to stdout without `--out`); `--export-scenes DIR` writes each as `DIR\game-scene-NNNN.json` by its
+  place in the code's order, with `DIR\scenes.tsv` naming them with their pages, steps, `cmd` steps,
+  notes and values, for RQ Scene Editor's `--check --strict --dir DIR`.
 - `--layout-of OUT.json --select NAME` writes a stock room of RQ MOD's skins (`mapE_news01`) as a
   layout of cells, as the 3D tab's **Save the layout** does: its floor cells, each cell's floor tile,
   its props and a start on the floor cell nearest the middle, in its own skin or the one `--skin`

@@ -303,3 +303,9 @@ scene	選択_項目追加	choice_row	id text r g b comment sound
 scene	選択_区切り追加	choice_line
 scene	選択_実行	choice	cancel effect speed auto
 scene	顔登録	plate	face name tone
+
+# A function whose answers RQ Scene Editor reads (what it gives back for each value of its first
+# parameter): the world map's places (a number: its name and point) and the faces' beeps (a face: the
+# sound its letters make and the waits of the two).
+answers	世界地図データ取得	places
+answers	メッセージ効果音番号	beeps

@@ -717,6 +717,24 @@ static cJSON *check_events(void)
 	cJSON_AddNumberToObject(o, "lines_face_from_code", unknown);
 	cJSON_AddNumberToObject(o, "faces", u);
 	cJSON_AddNumberToObject(o, "faces_with_a_plate", plated);
+	/* the answers RQ Scene Editor reads: the world map's places, and the faces whose beeps differ
+	   from the default's */
+	int places = 0, beeps = 0;
+	for (int no = 1; no <= 999; no++) {
+		int x, y;
+		const char *pn;
+		places += scene_world_place(no, &x, &y, &pn);
+	}
+	int32_t ds, d1, d2;
+	if (scene_face_beeps(-1, &ds, &d1, &d2))
+		for (int f = 0; f < 10000; f++) {
+			int32_t bs, b1, b2;
+			if (scene_face_beeps(f, &bs, &b1, &b2) && (bs != ds || b1 != d1 || b2 != d2))
+				beeps++;
+		}
+	cJSON_AddNumberToObject(o, "world_places", places);
+	cJSON_AddBoolToObject(o, "beeps_known", scene_beeps_known());
+	cJSON_AddNumberToObject(o, "faces_with_own_beeps", beeps);
 	cJSON_AddNumberToObject(o, "unread", unread);
 	cJSON_AddNumberToObject(o, "unread_ops", unread_ops);
 	cJSON_AddNumberToObject(o, "list_ms", (int)(s->ms * 10 + 0.5) / 10.0);
@@ -814,6 +832,40 @@ int run_scene(const char *dir, const char *name, const char *out)
 		fflush(stdout);
 		return 0;
 	}
+	if (!strcmp(name, "answers")) {
+		/* what RQ Scene Editor reads from the code: each face's name plate, the world map's places,
+		   each face's beeps (its sound and waits: the default's as face -1) */
+		int np = 0, nw = 0, nb = 0;
+		for (int f = 0; f < 10000; f++) {
+			const char *p = scene_plate(f);
+			if (p) {
+				printf("plate %d %s\n", f, p);
+				np++;
+			}
+		}
+		for (int no = 1; no <= 999; no++) {
+			int x, y;
+			const char *pn;
+			if (scene_world_place(no, &x, &y, &pn)) {
+				printf("place %d %d,%d %s\n", no, x, y, pn);
+				nw++;
+			}
+		}
+		int32_t ds = 0, d1 = 0, d2 = 0;
+		bool known = scene_face_beeps(-1, &ds, &d1, &d2);
+		if (known)
+			printf("beep -1 %d %d,%d\n", ds, d1, d2);
+		for (int f = 0; known && f < 10000; f++) {
+			int32_t bs, b1, b2;
+			if (scene_face_beeps(f, &bs, &b1, &b2) && (bs != ds || b1 != d1 || b2 != d2)) {
+				printf("beep %d %d %d,%d\n", f, bs, b1, b2);
+				nb++;
+			}
+		}
+		printf("(%d plates, %d places, beeps %s: %d faces with their own)\n", np, nw, known ? "known" : "unknown", nb);
+		fflush(stdout);
+		return 0;
+	}
 	if (!strcmp(name, "all")) {
 		/* every scene read: the steps by kind, what was not read, the calls the profile does not name;
 		   with --out, each statement not read too */
@@ -906,6 +958,119 @@ int run_scene(const char *dir, const char *name, const char *out)
 	free(text);
 	scene_doc_free(d);
 	return 0;
+}
+
+/* --export-scene NAME [--out FILE.json]: a scene of the game's as a scene file of RQ MOD's. */
+int run_export_scene(const char *dir, const char *name, const char *out)
+{
+	if (!game_open(dir)) {
+		fprintf(stderr, APP_EXE ": could not open the game in %s: %s\n", dir, G.errors);
+		return 1;
+	}
+	const struct scene_stats *s = scenes_read();
+	if (!s->read) {
+		fprintf(stderr, APP_EXE ": %s\n", s->error);
+		return 1;
+	}
+	int i = scene_find(name);
+	if (i < 0) {
+		fprintf(stderr, APP_EXE ": %s has no scene %s (--scene list names them)\n", G.title, name);
+		return 1;
+	}
+	struct scene_export e;
+	char *text = scene_export(i, &e);
+	if (!text) {
+		fprintf(stderr, APP_EXE ": the scene %s could not be read\n", name);
+		return 1;
+	}
+	if (out) {
+		FILE *f = file_open_utf8(out, "wb");
+		if (!f || fwrite(text, 1, strlen(text), f) != strlen(text)) {
+			if (f)
+				fclose(f);
+			fprintf(stderr, APP_EXE ": could not write %s\n", out);
+			free(text);
+			return 1;
+		}
+		fclose(f);
+		printf("%s\t%d pages\t%d steps\t%d cmd\t%d notes\t%d values\t%d left out\t%.2f ms\n", name, e.pages, e.steps,
+		       e.cmds, e.notes, e.values, e.left_out, e.ms);
+	} else {
+		fputs(text, stdout);
+	}
+	fflush(stdout);
+	free(text);
+	return 0;
+}
+
+/* --export-scenes DIR: every scene of the game's as a scene file, DIR\game-scene-NNNN.json by its
+ * place in the code's order (the name the Events tab and the scene editor give it), and
+ * DIR\scenes.tsv naming each with its counts. */
+int run_export_scenes(const char *dir, const char *out_dir)
+{
+	if (!game_open(dir)) {
+		fprintf(stderr, APP_EXE ": could not open the game in %s: %s\n", dir, G.errors);
+		return 1;
+	}
+	const struct scene_stats *s = scenes_read();
+	if (!s->read) {
+		fprintf(stderr, APP_EXE ": %s\n", s->error);
+		return 1;
+	}
+	char path[2048];
+	snprintf(path, sizeof path, "%s", out_dir);
+	for (char *p = path; *p; p++)
+		if (*p == '\\')
+			*p = '/';
+	mkdir_p(path);
+	if (!is_directory(path)) {
+		fprintf(stderr, APP_EXE ": could not make the folder %s\n", out_dir);
+		return 1;
+	}
+	snprintf(path, sizeof path, "%s/scenes.tsv", out_dir);
+	FILE *list = file_open_utf8(path, "wb");
+	if (!list) {
+		fprintf(stderr, APP_EXE ": could not write %s\n", path);
+		return 1;
+	}
+	fprintf(list, "file\tscene\tpages\tsteps\tcmd\tnotes\tvalues\tleft_out\tms\n");
+	struct scene_export sum = { 0 };
+	double worst = 0;
+	int written = 0, failed = 0;
+	for (int i = 0; i < scenes_count(); i++) {
+		struct scene_export e;
+		char *text = scene_export(i, &e);
+		char file[64];
+		scene_export_name(i, file, sizeof file);
+		snprintf(path, sizeof path, "%s/%s.json", out_dir, file);
+		FILE *f = text ? file_open_utf8(path, "wb") : NULL;
+		bool ok = f && fwrite(text, 1, strlen(text), f) == strlen(text);
+		if (f)
+			fclose(f);
+		free(text);
+		if (!ok) {
+			fprintf(stderr, APP_EXE ": could not write %s\n", path);
+			failed++;
+			continue;
+		}
+		written++;
+		fprintf(list, "%s.json\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%.2f\n", file, scene_get(i)->name, e.pages, e.steps, e.cmds,
+		        e.notes, e.values, e.left_out, e.ms);
+		sum.pages += e.pages;
+		sum.steps += e.steps;
+		sum.cmds += e.cmds;
+		sum.notes += e.notes;
+		sum.values += e.values;
+		sum.left_out += e.left_out;
+		sum.ms += e.ms;
+		worst = e.ms > worst ? e.ms : worst;
+	}
+	fclose(list);
+	printf("(%d scenes written, %d failed: %d pages, %d steps, %d cmd, %d notes, %d values, %d left out; %.1f ms, "
+	       "the longest %.2f ms)\n", written, failed, sum.pages, sum.steps, sum.cmds, sum.notes, sum.values, sum.left_out,
+	       sum.ms, worst);
+	fflush(stdout);
+	return failed ? 1 : 0;
 }
 
 /* --decode and --decode-libsys4, for the checks: a PNG read as RQ MOD reads a mod's picture on a 3D

@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "system4.h"
+#include "system4/file.h"
 #include "browser.h"
 
 #define SLASH "\xEF\xBC\x8F"   /* ／, between a scene name's parts */
@@ -622,6 +623,34 @@ static void steps(void)
 	igDummy(v2(1, S(8)));
 }
 
+/* The scene as a scene file of RQ MOD's, where the player picks. */
+static void export_scene(int i, const char *name)
+{
+	char file[64], path[2048];
+	scene_export_name(i, file, sizeof file);
+	if (!win_pick_save("Export the scene as a scene file of RQ MOD's", file, "json", path, sizeof path))
+		return;
+	struct scene_export e;
+	char *text = scene_export(i, &e);
+	if (!text) {
+		ui_status("Could not read %s", name);
+		return;
+	}
+	FILE *f = file_open_utf8(path, "wb");
+	size_t len = strlen(text);
+	bool ok = f && fwrite(text, 1, len, f) == len;
+	if (f && fclose(f))
+		ok = false;
+	free(text);
+	if (!ok) {
+		ui_status("Could not write %s", path);
+		return;
+	}
+	win_last_dir(path);
+	ui_status("Exported %s to %s: %d steps, %d of them cmd and %d notes, in %.1f ms", name, path, e.steps, e.cmds,
+	          e.notes, e.ms);
+}
+
 static void header(void)
 {
 	const struct scene_info *si = scene_get(E.sel);
@@ -664,6 +693,14 @@ static void header(void)
 		ui_copy(E.copy);
 		ui_status("Copied %s as text", si->name);
 	}
+	igSameLine(0, S(8));
+	if (igSmallButton("Export as a scene file..."))
+		export_scene(E.sel, si->name);
+	if (igIsItemHovered(ImGuiHoveredFlags_DelayShort))
+		igSetTooltip("The scene as a scene file of RQ MOD's, to start one of your own from (into your mod's\n"
+		             "scenes folder): its lines, pictures, music, choices and tests as the file's steps, what a\n"
+		             "scene file cannot do as notes. Its text and pictures are the game's, for your own use:\n"
+		             "a mod ships its own work.");
 	igSeparator();
 }
 

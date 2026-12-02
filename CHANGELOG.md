@@ -6,7 +6,8 @@ Each version, newest first. A version in RQ MOD's package is named in RQ MOD's o
 
 A model or a room of a mod's own opened and checked as RQ MOD reads it, the game's models read back
 so, and the export's files kept whole through Blender; the game's tables in the Data tab and Rance
-Quest's scenes in the Events tab, read from its code.
+Quest's scenes in the Events tab, read from its code, each scene written as a scene file of RQ MOD's
+to start from.
 
 - **A model of a mod's own** (a `.glb`, or a `.gltf` with its files beside it) opens in the 3D tab:
   **Open a model file (.glb, .gltf)...** at the top of the list, a file dropped on the window, or its
@@ -378,6 +379,49 @@ Quest's scenes in the Events tab, read from its code.
   kept. A scene read when picked in 0.05 to 5.3 ms (every scene in 55 ms). A search over the 77,907
   lines 6 to 15 ms at each change of its text. A frame of the largest scene (`クエスト処理／基本`,
   6,921 steps) 4.1 ms the first time, measuring each step, then 0.05 to 0.1 ms.
+- **A game scene as a scene file of RQ MOD's**: **Export as a scene file...** in the Events tab, beside
+  Copy, writes the scene picked as RQ MOD plays a mod's scene files, to start one of one's own from,
+  in RQ Scene Editor's layout (named `game-scene-NNNN.json` by its place, as the editor's file names
+  take letters, digits, `-` and `_`). A run of pages of one face is one `say` (`think`, `narrate`)
+  with its pages in a list, each with the game's line breaks; `セリフ２` a `say` with `hide_face`; the
+  window's frames `page`; the pictures with their effect and time, the music and sounds with their
+  numbers (a track a variable holds, as the area's music, a note); a choice with its rows (a row the
+  code adds under a test with that `if`), its place, the variable its answer goes into and the steps
+  the game takes on each answer (the tests on it after the choice, or a switch on it); a test on the
+  party (`ＰＴＡ有無／固有`), an item (`Ｉ有無`), a cleared quest (`クリア確認`), a chance
+  (`RAND(n) < m`) or a scene seen (`EV`) as that condition, `&&`, `||` and `!` as `all`, `any` and
+  `not`, any other test as a value Play can give (`game_value_1`, its code in a note above it); a text
+  the code works out as `{game_text_1}`; a switch as a test a case, a case that runs into the next
+  with the next's steps, the default after them; a loop's steps once, under its test, a `break` or
+  `continue` a `goto` past it; `EV(name, 1)` and `(name, 0)` as `flag` and `unflag`; a call of the
+  game's with plain arguments as a `cmd` step (its `bool` parameters as `true` and `false`), a call of
+  a command the file has with the file's defaults as that step; and what a scene file cannot do as a
+  note with the game's code. Left out: the seen test at the start (a file has `once`), the window's
+  opening and closing, the game's log. The file's first note says that its text and pictures are
+  the game's, for one's own use, to learn from or rewrite: a mod ships its own work. Then a note
+  when it has `cmd` steps (some change the save) and one naming the values Play can give with their
+  code. The export is `rance_core`'s (`scene_export.c`, the layout's writer `scene_file.c`), so RQ
+  Scene Editor's **New from a game scene...** writes the same file.
+- **`--export-scene NAME [--out FILE.json]`** writes one scene so, **`--export-scenes DIR`** each, with
+  `DIR\scenes.tsv` (each file's scene, pages, steps, `cmd` steps, notes, values and the steps left
+  out). Rance Quest's 1,323 scenes: 63,783 pages (one twice, a case the game runs into the next),
+  86,408 steps, 5,545 `cmd`, 10,381 notes, 822 values, 5,512 steps left out; each read by RQ Scene
+  Editor's `--check --strict` with the game's names, none that RQ MOD would not play, none not in the
+  editor's layout, the warnings of 81 each a `{game_text_N}` the file's note names.
+- Costs of the export: nothing until it is asked for. A scene written in 0.01 to 17.3 ms (the largest,
+  `クエスト処理／基本`), every scene in 399 ms.
+- **The answers of the game's code for RQ Scene Editor** (`rance_core`'s `answers.c`): what a function
+  gives back for each value of its first parameter, the constants it assigns to its reference
+  parameters and the one it returns in each `if (no == N)` block or each case of a switch on it,
+  read on a stack of values when the code is read, so both ways the compiler writes an assignment to
+  a reference parameter read the same. The profiles' `answers FUNCTION ROLE` line names them: Rance
+  Quest's world map places (`世界地図データ取得`, `places`: 40, each with its name and point) and its
+  faces' beeps (`メッセージ効果音番号`, `beeps`: the default and 145 faces with their own sound and
+  waits). With the name plates from `顔登録`'s calls, these are what RQ Scene Editor read from the code
+  itself: the same in both builds of Rance Quest's code, where the editor's own reader had read the
+  newer build's places as x 2 and found no beeps. `--scene answers` prints them; `--check`'s `events`
+  counts them (`world_places`, `beeps_known`, `faces_with_own_beeps`). Costs: 0.04 to 0.05 ms when the
+  code is read, nothing kept but the rows.
 
 ## 1.4.1 (not released)
 

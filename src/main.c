@@ -63,7 +63,9 @@ static struct {
 	bool check;
 	const char *out;
 	const char *table;         /* --table: a table of the game's saved as TSV */
-	const char *scene;         /* --scene: a scene of the game's as text */
+	const char *scene;         /* --scene: a scene of the game's as text; --export-scene(s)' scene or folder */
+	bool export_scene;         /* --export-scene NAME: the scene as a scene file of RQ MOD's */
+	bool export_scenes;        /* --export-scenes DIR: every scene so */
 	const char *search;        /* --search: the Data tab's over a table's cells, the Events tab's (--shot) */
 	int shot_tab;
 	const char *shot_path;
@@ -208,13 +210,22 @@ static void usage(void)
 	       "      list: a line a table (its file, name, title, rows, columns, the cells that name a file the\n"
 	       "      browser has, and all such cells), then the code's counts; functions: a line a function of the\n"
 	       "      code's, its calls (or NAME (returns), its answers), most first\n"
-	       "  " APP_EXE " --scene NAME|list|all [--out FILE] [--game DIR]\n"
+	       "  " APP_EXE " --scene NAME|list|all|answers [--out FILE] [--game DIR]\n"
 	       "      the game's scenes (the Events tab's), read from its code by the profile's scene lines:\n"
 	       "      NAME, a scene by its function's name, as text (the functions that start it, then its steps:\n"
 	       "      each page with its frame and its lines, each command with its arguments, the code around\n"
 	       "      them); list: a line a scene (its name, source file, pages and lines); all: every scene read,\n"
 	       "      its steps counted by kind and the calls the profile does not name, the statements not read\n"
-	       "      written to --out\n"
+	       "      written to --out; answers: what RQ Scene Editor reads from the code (each face's name\n"
+	       "      plate, the world map's places, each face's beeps: the default's as face -1)\n"
+	       "  " APP_EXE " --export-scene NAME [--out FILE.json] [--game DIR]\n"
+	       "  " APP_EXE " --export-scenes DIR [--game DIR]\n"
+	       "      a scene of the game's (or each, as DIR\\game-scene-NNNN.json by its place in the code's\n"
+	       "      order, the name the Events tab gives it, with\n"
+	       "      DIR\\scenes.tsv naming them) as a scene file of RQ MOD's, in RQ Scene Editor's layout: its\n"
+	       "      lines, pictures, music, choices and tests as the file's steps, the game's other calls as\n"
+	       "      \"cmd\" steps, what a scene file cannot do as notes with the game's code; its first note says\n"
+	       "      that its text and pictures are the game's, for your own use (to stdout without --out)\n"
 	       "  " APP_EXE " --layout-of OUT.json --select NAME [--skin NAME] [--no-props] [--game DIR]\n"
 	       "  " APP_EXE " --layout-of DIR --all [--skin NAME] [--no-props] [--game DIR]\n"
 	       "      a stock room of one of RQ MOD's skins read as a layout of cells (rq.dungeon.room's layout):\n"
@@ -318,6 +329,12 @@ static void parse_args(int argc, char **argv)
 			A.table = argv[++i];
 		} else if (!strcmp(a, "--scene") && i + 1 < argc) {
 			A.scene = argv[++i];
+		} else if (!strcmp(a, "--export-scene") && i + 1 < argc) {
+			A.scene = argv[++i];
+			A.export_scene = true;
+		} else if (!strcmp(a, "--export-scenes") && i + 1 < argc) {
+			A.scene = argv[++i];
+			A.export_scenes = true;
 		} else if (!strcmp(a, "--out") && i + 1 < argc) {
 			A.out = argv[++i];
 		} else if (!strcmp(a, "--shot") && i + 2 < argc) {
@@ -820,6 +837,7 @@ int main(int argc, char **argv)
 	    (A.bone && A.at_given) || (A.search && !(A.shot_path && (A.shot_tab == TAB_DATA || A.shot_tab == TAB_EVENTS))) ||
 	    (A.table && (A.check || A.shot_path || A.export_out || A.roundtrip_out || A.tex_out || A.check_model)) ||
 	    (A.scene && (A.table || A.check || A.shot_path || A.export_out || A.roundtrip_out || A.tex_out || A.check_model)) ||
+	    (A.export_scene && A.export_scenes) || (A.export_scenes && A.out) ||
 	    ((A.light || A.ambient || A.fog || A.color || A.no_places) && !(A.model && shot3d && A.background))) {
 		usage();
 		return 2;
@@ -864,6 +882,10 @@ int main(int argc, char **argv)
 		return run_check(dir, A.out);
 	if (A.table)
 		return run_table(dir, A.table, A.out);
+	if (A.scene && A.export_scenes)
+		return run_export_scenes(dir, A.scene);
+	if (A.scene && A.export_scene)
+		return run_export_scene(dir, A.scene, A.out);
 	if (A.scene)
 		return run_scene(dir, A.scene, A.out);
 	if (A.tex_out) {

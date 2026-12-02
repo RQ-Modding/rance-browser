@@ -447,6 +447,45 @@ struct scene_doc *scene_doc_read(int i);      /* a scene's steps; free with scen
 void scene_doc_free(struct scene_doc *d);
 char *scene_doc_text(const struct scene_doc *d);   /* its steps as text, a line each, indented (to free) */
 
+/* What the functions the profile's "answers" lines name give back for each value of their first
+ * parameter (answers.c, read with the code): the world map's places and the faces' beeps. */
+bool scene_world_place(int no, int *x, int *y, const char **name);   /* place NO's name and point */
+bool scene_beeps_known(void);                                        /* the beeps' function read */
+/* A face's beeps as the game's function gives them (its case, else the default): the sound (0 for
+ * none; the game plays it and the next) and the two waits in ms (-1 for none). */
+bool scene_face_beeps(int face, int32_t *sound, int32_t *wait1, int32_t *wait2);
+struct ain;
+void answers_read(struct ain *ain);                                  /* code.c, while it has the code */
+
+/* ---- a game scene as a scene file of RQ MOD's (scene_export.c, scene_file.c) ---- */
+
+/* A scene's steps as the steps of RQ MOD's scene files (the docs' scene.schema.json), in RQ Scene
+ * Editor's layout: its lines, pictures, music, choices and tests as the file's steps, the game's other
+ * calls as "cmd" steps, what a scene file cannot do as notes with the game's code. The file's first
+ * step is a note saying that its text and pictures are the game's, for the maker's own use. */
+struct scene_export {
+	int steps;      /* the file's steps, those inside others counted */
+	int cmds;       /* its "cmd" steps */
+	int notes;      /* its "note" steps */
+	int values;     /* the values Play can give: the game's tests and texts its code works out */
+	int pages;      /* the game's pages in its say, think and narrate steps */
+	int left_out;   /* the game's steps left out: its seen test, the window's opening and closing, its log */
+	double ms;      /* the scene read and written */
+};
+char *scene_export(int i, struct scene_export *e);   /* the file's text (to free), or NULL */
+void scene_export_name(int i, char *buf, size_t n);  /* its file's name for a mod, "game-scene-0101" (ASCII) */
+
+/* RQ MOD's scene files written in RQ Scene Editor's one layout (cJSON values). */
+struct cJSON;
+char *sfile_write(const struct cJSON *root);          /* a file (to free) */
+char *sfile_step_write(const struct cJSON *step);     /* a step alone, as the file writes it */
+char *sfile_row_write(const struct cJSON *row);       /* a choice's row alone */
+char *sfile_inline(const struct cJSON *v);            /* a value on one line */
+bool sfile_same(const struct cJSON *a, const struct cJSON *b);   /* the same values (fields in any order) */
+bool sfile_is_step(const char *key);                  /* a step's key ("say", "choice") */
+const char *sfile_step_kind(const struct cJSON *st);  /* a step's key, or NULL */
+int sfile_columns(const char *s);                     /* a text's columns (its UTF-8 characters) */
+
 /* ---- the picture sets (sets.c) ---- */
 
 extern const char *const set_titles[PK_NKINDS];

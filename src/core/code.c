@@ -834,6 +834,7 @@ const struct code_stats *code_read(void)
 		C.ffile[f] = -1;
 	walk_code();
 	keep_scenes();
+	answers_read(C.ain);
 	free(C.fstart);
 	free(C.fend);
 	free(C.ffile);

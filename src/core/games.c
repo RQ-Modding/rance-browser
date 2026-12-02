@@ -83,7 +83,7 @@ static void parse(struct profile *p, const struct game_src *src)
 			p->nlooks++;
 		} else if (n >= 2 && (!strcmp(f[0], "table") || !strcmp(f[0], "columns") || !strcmp(f[0], "column") ||
 		                       !strcmp(f[0], "name") || !strcmp(f[0], "join") || !strcmp(f[0], "hide") ||
-		                       !strcmp(f[0], "scene"))) {
+		                       !strcmp(f[0], "scene") || !strcmp(f[0], "answers"))) {
 			p->data = xrealloc(p->data, (p->ndata + 1) * sizeof *p->data);
 			struct prof_line *l = &p->data[p->ndata++];
 			memset(l, 0, sizeof *l);

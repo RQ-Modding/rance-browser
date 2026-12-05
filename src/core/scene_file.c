@@ -31,7 +31,8 @@ static const char *const step_keys[] = {
 	"say", "think", "narrate", "clear_text", "speed", "wait_click", "background", "wallpaper",
 	"mask_wallpaper", "portrait", "mini", "cg", "background_in", "background_out", "set", "black", "white",
 	"clear", "flash", "shake", "shake_face", "shake_portrait", "world_map", "music", "sound", "jingle",
-	"choice", "if", "label", "goto", "end", "flag", "unflag", "call", "cmd", "note", NULL
+	"choice", "if", "label", "goto", "end", "flag", "unflag", "call", "cmd", "note", "credits", "fight",
+	"item", NULL
 };
 
 bool sfile_is_step(const char *key)
@@ -146,8 +147,9 @@ static void put_number(struct buf *b, double d)
 enum ctx { X_ANY, X_TOP, X_STEP, X_STEPS, X_COND, X_CONDS, X_ROW, X_ROWS, X_CAST, X_CAST_ENTRY };
 
 static const char *const top_order[] = { "$schema", "format", "once", "cast", "steps", NULL };
-static const char *const step_order[] = { "text", "name", "hide_face", "paper", "page", "wait", "effect", "time",
-                                          "mode", "then", "else", "args", "into", "x", "y", NULL };
+static const char *const step_order[] = { "text", "name", "hide_face", "voice", "paper", "page", "wait", "effect",
+                                          "time", "mode", "then", "else", "args", "place", "fanfare", "into", "x",
+                                          "y", NULL };
 static const char *const cond_kinds[] = { "seen", "var", "call", "not", "all", "any", "cleared", "recruited",
                                           "in_party", "has_item", "gold", "chance", NULL };
 static const char *const cond_order[] = { "is", "at_least", "at_most", "args", NULL };

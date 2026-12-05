@@ -425,6 +425,10 @@ to start from.
 - The library's mixer plays a sound file's bytes over what plays (`mixer_file`: WAV, OGG, FLAC, Opus
   or MP3), for RQ Scene Editor's Play of a mod's sound files, which RQ MOD 2.78.0's `rq.sound.add`
   gives a sound number in the game. Nothing changes in Rance Browser's own tabs.
+- The library's layout of a scene file knows RQ MOD's steps `credits` (2.79.0), `fight` and `item`
+  (2.82.0), writing each step's kind first, and a line's `voice` and an item's `place` and `fanfare`
+  in their places among a step's keys; a `credits` step had been written with its `into` first. The
+  game scenes' exports are the same bytes, as they have none of these.
 
 ## 1.4.1 (not released)
 

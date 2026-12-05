@@ -429,6 +429,8 @@ to start from.
   (2.82.0), writing each step's kind first, and a line's `voice` and an item's `place` and `fanfare`
   in their places among a step's keys; a `credits` step had been written with its `into` first. The
   game scenes' exports are the same bytes, as they have none of these.
+- The library's layout of a scene file knows RQ MOD 2.83.0's step `camera`, with its kind first and
+  a release's `ms` after `wait`.
 
 ## 1.4.1 (not released)
 

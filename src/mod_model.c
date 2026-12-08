@@ -1397,9 +1397,24 @@ static void print_moves_facts(const struct mod_model *m)
 		printf("animation: %s, %d %s\n", m->anim_names[i], m->anim_frames[i], m->anim_frames[i] == 1 ? "frame" : "frames");
 }
 
+/* The "walk" line of a monster's model (RQ MOD 2.89.0's rq.monster.model motions.walk): the walk a
+ * figure made from the model plays on a quest's map, the file's "aruki" by default; none, its idle. */
+static void print_model_walk(const struct mod_model *m, cJSON *mo, const char *as)
+{
+	if (m->walk >= 0) {
+		cJSON_AddStringToObject(mo, "walk", m->anim_names[m->walk]);
+		printf("%s: walk plays %s, as a figure made from it (rq.dungeon.figure's model)%s\n", as,
+		       m->anim_names[m->walk], m->walk_others ? " (more animations end in its name; the first is taken)" : "");
+	} else {
+		cJSON_AddNullToObject(mo, "walk");
+		printf("%s: no walk (aruki): a figure made from it walks with its idle\n", as);
+	}
+}
+
 /* "as the monster's animations: ..." lines: what each moment of a fight plays when rq.monster.model
  * takes the file as a game model's animations without motions: the file's animation of the moment's
- * name, else the game model's own motion. RQ MOD needs one moment at least. */
+ * name, else the game model's own motion, and the walk a figure made from it plays. RQ MOD needs one
+ * moment or the walk at least. */
 static void print_moves_monster(const struct mod_model *m, cJSON *o)
 {
 	cJSON *mo = cJSON_AddObjectToObject(o, "monster");
@@ -1416,10 +1431,13 @@ static void print_moves_monster(const struct mod_model *m, cJSON *o)
 			printf("as the monster's animations: %s plays the game model's own\n", moments[k].key);
 		}
 	}
+	print_model_walk(m, mo, "as the monster's animations");
+	if (m->walk >= 0)
+		any++;
 	cJSON_AddBoolToObject(mo, "ready", any > 0);
 	if (!any)
-		printf("as the monster's animations: no animation has a moment's name (taiki, kougeki, daikougeki or damage, "
-		       "or ending in _ and one of them): rq.monster.model takes the file only with motions\n");
+		printf("as the monster's animations: no animation has a moment's name (taiki, kougeki, daikougeki, damage or "
+		       "aruki, or ending in _ and one of them): rq.monster.model takes the file only with motions\n");
 }
 
 /* The game model --animations-for names: its folder, Kind/folder, or a monster's model number (as the
@@ -1470,6 +1488,7 @@ static bool print_monster(const struct mod_model *m, cJSON *o)
 			printf("as a monster: no %s (%s): a fight plays the attack for it\n", moments[k].key, moments[k].game);
 		}
 	}
+	print_model_walk(m, mo, "as a monster");
 	cJSON_AddBoolToObject(mo, "ready", ready);
 	return ready;
 }

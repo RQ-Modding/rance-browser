@@ -431,6 +431,8 @@ to start from.
   game scenes' exports are the same bytes, as they have none of these.
 - The library's layout of a scene file knows RQ MOD 2.83.0's step `camera`, with its kind first and
   a release's `ms` after `wait`.
+- The 3D renderer's copies are RQ MOD 2.87.0's, which can draw the 3D wider for a wide game window;
+  the browser's views are never drawn wider (`gfx_wide_3d_plan` answers no), so they draw as before.
 
 ## 1.4.1 (not released)
 

@@ -209,6 +209,17 @@ void gfx_sharp_3d_drawn(void *key)
 	(void)key;
 }
 
+/* The wide frame (RQ MOD 2.87.0) is the game window's too: the browser's views are never drawn
+ * wider. */
+bool gfx_wide_3d_plan(int x, int w, float scale, int *left_px, int *right_px)
+{
+	(void)x;
+	(void)w;
+	(void)scale;
+	*left_px = *right_px = 0;
+	return false;
+}
+
 void gfx_init_texture_with_cg(struct texture *t, struct cg *cg)
 {
 	GLint prev = 0;

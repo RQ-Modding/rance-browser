@@ -82,6 +82,7 @@ static struct {
 	int w, h;
 	bool size_given;
 	float scale;   /* --scale, or 0 */
+	int display;   /* --display: the monitor the window opens on (SDL's order, from 0) */
 	const char *export_out;    /* --export: a .glb file or a folder */
 	const char *roundtrip_out; /* --roundtrip: a folder */
 	const char *from;          /* --from: --roundtrip's files another program wrote again */
@@ -254,6 +255,8 @@ static void usage(void)
 	       "      the same, then its colours turned by RQ MOD's colours by numbers\n"
 	       "  --scale F: the size of the text and the layout, 1 to 4 (default: the display's scale;\n"
 	       "      1 for --shot)\n"
+	       "  --display N: the window on monitor N (from 0), for the window or --shot (its status line says\n"
+	       "      when another GPU than the one drawing shows that monitor)\n"
 	       "  Exit 0 when it worked, 1 when it did not, 2 for a command line that does not make sense,\n"
 	       "  3 when --check-model's file is one RQ MOD refuses.\n");
 }
@@ -509,6 +512,10 @@ static void parse_args(int argc, char **argv)
 		} else if (!strcmp(a, "--size") && i + 1 < argc) {
 			sscanf(argv[++i], "%dx%d", &A.w, &A.h);
 			A.size_given = true;
+		} else if (!strcmp(a, "--display") && i + 1 < argc) {
+			A.display = atoi(argv[++i]);
+			if (A.display < 0)
+				A.display = 0;
 		} else if (!strcmp(a, "--scale") && i + 1 < argc) {
 			A.scale = (float)atof(argv[++i]);
 			if (A.scale < 1 || A.scale > 4)
@@ -634,9 +641,18 @@ static void add_count(char *buf, size_t n, int count, const char *one, const cha
 	snprintf(buf + len, n - len, "%s%d %s", len ? " · " : "", count, count == 1 ? one : many);
 }
 
+static int tab_now = -1;   /* the tab shown */
+
 static void status_line(void)
 {
 	igSeparator();
+	char copied[80], why[900];
+	if (frame_copied(copied, sizeof copied, why, sizeof why)) {
+		igTextColored(v4(1.0f, 0.75f, 0.35f, 1), "%s", copied);
+		if (igIsItemHovered(0))
+			igSetTooltip("%s", why);
+		igSameLine(0, S(12));
+	}
 	if (igSmallButton("Open another game...")) {
 		char dir[1024];
 		if (pick_game(dir, sizeof dir)) {
@@ -689,7 +705,6 @@ static void frame_ui(void)
 	float status_h = igGetFrameHeightWithSpacing() + 4;
 	int want = UI.want_tab;
 	UI.want_tab = -1;
-	static int shown = -1;
 	if (igBeginTabBar("tabs", 0)) {
 		for (int t = 0; t < TAB_COUNT; t++) {
 			if (!tab_shown(t))
@@ -698,12 +713,12 @@ static void frame_ui(void)
 			snprintf(label, sizeof label, "%s###%s", tab_labels[t], tab_keys[t]);
 			if (igBeginTabItem(label, NULL, want == t ? ImGuiTabItemFlags_SetSelected : 0)) {
 				/* Music, a sound or a Flash file's sounds stop when another tab opens. */
-				if (shown != t) {
-					if (shown >= 0) {
+				if (tab_now != t) {
+					if (tab_now >= 0) {
 						player_stop();
 						flash_leave();
 					}
-					shown = t;
+					tab_now = t;
 				}
 				igBeginChild_Str("tab", v2(0, -status_h), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
 				tab_fns[t]();
@@ -1048,18 +1063,21 @@ int main(int argc, char **argv)
 	if (A.shot_path) {
 		CORE.scale = A.scale > 0 ? A.scale : 1;
 	} else {
-		CORE.scale = A.scale > 0 ? A.scale : display_scale(0);
+		CORE.scale = A.scale > 0 ? A.scale : display_scale(A.display);
 		if (!A.size_given) {
 			ww = (int)(A.w * CORE.scale);
 			wh = (int)(A.h * CORE.scale);
 		}
 		SDL_Rect r;
-		if (SDL_GetDisplayUsableBounds(0, &r) == 0) {
+		if (SDL_GetDisplayUsableBounds(A.display, &r) == 0) {
 			if (ww > r.w - 40) ww = r.w - 40;
 			if (wh > r.h - 60) wh = r.h - 60;
 		}
 	}
-	g_window = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, ww, wh, flags);
+	if (A.display >= SDL_GetNumVideoDisplays())
+		A.display = 0;
+	g_window = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED_DISPLAY(A.display), SDL_WINDOWPOS_CENTERED_DISPLAY(A.display),
+	                            ww, wh, flags);
 	if (!g_window) {
 		on_error(SDL_GetError());
 		return 1;
@@ -1071,6 +1089,7 @@ int main(int argc, char **argv)
 	}
 	SDL_GL_MakeCurrent(g_window, gl);
 	SDL_GL_SetSwapInterval(A.shot_path ? 0 : 1);
+	frame_look(g_window);
 
 	igCreateContext(NULL);
 	ImGuiIO *io = igGetIO_Nil();
@@ -1096,7 +1115,11 @@ int main(int argc, char **argv)
 	int code = 0, quiet = 0;
 	for (bool run = true; run; UI.frame++) {
 		SDL_Event ev;
-		while (SDL_PollEvent(&ev)) {
+		/* A still window draws two frames a second: none of the Flash and 3D tabs' motion, no sound
+		 * playing, no pictures being made, no tables being saved (frame.c). */
+		bool still = !fbo && tab_now != TAB_FLASH && tab_now != TAB_3D && !player_playing() && !mixer_voices()
+		          && pics_idle() && tab3d_pics_idle() && !batch_running();
+		for (int have = frame_event(&ev, still); have; have = SDL_PollEvent(&ev)) {
 			ImGui_ImplSDL2_ProcessEvent(&ev);
 			if (ev.type == SDL_QUIT)
 				run = false;
@@ -1114,7 +1137,9 @@ int main(int argc, char **argv)
 					          base_name(ev.drop.file));
 				SDL_free(ev.drop.file);
 			}
-			/* Moved to a screen with another scale. */
+			/* Moved to another monitor: its GPU and refresh rate, and its scale. */
+			if (ev.type == SDL_WINDOWEVENT && (ev.window.event == SDL_WINDOWEVENT_MOVED || ev.window.event == SDL_WINDOWEVENT_DISPLAY_CHANGED))
+				frame_look(g_window);
 			if (!A.shot_path && !A.scale && ev.type == SDL_WINDOWEVENT && ev.window.event == SDL_WINDOWEVENT_DISPLAY_CHANGED) {
 				float s = display_scale(ev.window.data1);
 				if (s != CORE.scale) {
@@ -1163,6 +1188,7 @@ int main(int argc, char **argv)
 			SDL_GL_SwapWindow(g_window);
 			if (SDL_GetWindowFlags(g_window) & SDL_WINDOW_MINIMIZED)
 				SDL_Delay(50);
+			frame_pace();
 		}
 	}
 	player_close();

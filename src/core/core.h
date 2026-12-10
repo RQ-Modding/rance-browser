@@ -46,6 +46,32 @@ extern struct core_host CORE;
 
 void core_status(const char *fmt, ...);   /* a message to CORE.status */
 
+/* ---- the window's frames (frame.c) ---- */
+
+/* Which GPU draws the window and which shows it. Windows draws an OpenGL program on its main
+ * display's GPU, so on a monitor another GPU drives every frame is copied from one to the other. */
+struct frame_gpu {
+	char drawn_by[128];   /* the GPU that draws (GL_RENDERER) */
+	char shown_by[128];   /* the GPU of the monitor the window is mostly on */
+	char main_gpu[128];   /* the GPU of Windows' main display */
+	int display;          /* SDL's index of that monitor, -1 before the first look */
+	int refresh;          /* its refresh rate, 0 when unknown */
+	bool on_main;         /* that monitor is Windows' main display */
+	bool copied;          /* drawn by one GPU and shown by another */
+};
+void frame_look(SDL_Window *win);            /* once the GL context is made, and again when the window moves */
+const struct frame_gpu *frame_gpu(void);
+/* When the frames are copied between GPUs: a few words for a status line and a tooltip that says
+ * why, with what to do about it. False (both empty) when they are not. */
+bool frame_copied(char *line, size_t ln, char *tip, size_t tn);
+/* After the swap: the rest of the frame waited, so a window draws 60 frames a second at most (its
+ * monitor's refresh rate when lower), with VSync held or not. */
+void frame_pace(void);
+/* The frame's first event, as SDL_PollEvent. With may_wait (nothing moves on its own) and no event,
+ * no mouse button down and no event for 0.6 s, it waits for the next event up to half a second (a
+ * fifth while a text field takes the keys), so a still window draws two frames a second. */
+int frame_event(SDL_Event *ev, bool may_wait);
+
 /* ---- a game's profile (games.c, from games/<code>.tsv) ---- */
 
 struct profile {

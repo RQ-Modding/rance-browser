@@ -445,6 +445,19 @@ to start from.
   `scenes_set_text` reads a scene's steps with other texts in its lines' places (a translation's), so
   a page and an export show them. Costs: nothing until asked; the game's text read in 76 to 85 ms,
   about 32 MB kept. Rance Browser's own tabs do not use it.
+- **Fewer frames, and a word when another GPU shows them.** Windows draws an OpenGL program on its
+  main display's GPU, wherever its window goes, so on a monitor another GPU drives every frame is
+  copied from one GPU to the other: on a laptop whose main display is on an external GPU, 2.2 ms a
+  frame to the laptop's own panel against 0.3 ms on the main display. The window drew as many frames
+  as it could, about 290 a second where VSync is not held, and sent each one across, so on that
+  panel it showed and answered with long delays. Now a window draws 60 frames a second at most (its
+  monitor's refresh rate when lower), and a still one two a second: the Flash and 3D tabs, a sound
+  playing, pictures still being made and tables being saved keep it drawing. The status line says
+  **Frames copied between GPUs** when the window's monitor is another GPU's, its tip naming both
+  GPUs with the advice RQ MOD's log gives: on a monitor of the GPU that draws nothing is copied, or
+  that monitor can be made Windows' main display. `rance_core`'s `frame.c` does it for RQ Scene
+  Editor and RQ Map Editor too (`frame_event`, `frame_pace`, `frame_look`, `frame_copied`).
+  `--display N` opens the window, or a `--shot`, on monitor N.
 
 ## 1.4.1 (not released)
 

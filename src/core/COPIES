@@ -14,6 +14,13 @@ same src/core/swf.h include/swf.h
 same src/core/swf_check.c src/swf_check.c
 same src/core/swf_check.h include/swf_check.h
 
+# The game's code walked for its texts, and RQ MOD's letters (a language pack's keys and its text
+# in the game's bytes, for RQ Scene Editor's translations)
+same src/core/rq_texts_walk.c src/rq_texts_walk.c
+same src/core/rq_texts_walk.h include/rq_texts_walk.h
+same src/core/rq_letters.c src/rq_letters.c
+same src/core/rq_letters.h include/rq_letters.h
+
 # A mod's pictures as RQ MOD reads them, and the rules of a mod's picture on a 3D texture
 same src/core/rq_pixels.c src/rq_pixels.c
 same src/core/rq_pixels.h include/rq_pixels.h

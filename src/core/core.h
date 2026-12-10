@@ -405,6 +405,9 @@ int scenes_count(void);
 const struct scene_info *scene_get(int i);
 const struct scene_line *scene_lines(void);
 const char *scene_message(int msg);           /* a message's text, UTF-8 */
+/* A text in the place of each message's in the steps scene_doc_read and scene_export read (a
+ * translation's, UTF-8; NULL for the game's), until it is set to NULL. */
+void scenes_set_text(const char *(*text)(int msg, void *ud), void *ud);
 int scene_find(const char *name);             /* a scene by its function's name, or -1 */
 int scene_callers(int i, int *out, int max);  /* the functions that start it */
 const char *scene_plate(int32_t face);        /* a face's name plate (the profile's plate command), or NULL */
@@ -456,6 +459,73 @@ bool scene_beeps_known(void);                                        /* the beep
 bool scene_face_beeps(int face, int32_t *sound, int32_t *wait1, int32_t *wait2);
 struct ain;
 void answers_read(struct ain *ain);                                  /* code.c, while it has the code */
+
+/* ---- the game's text for a translation (lang.c): RQ MOD's language packs ---- */
+
+/* RQ MOD (2.90.0) keys a language pack's text by the English it takes the place of: the FNV-1a 64-bit
+ * hash of that text in the game's own bytes, written as 16 hexadecimal digits. A scene's line is a
+ * message of the .ain, kept with the first function that holds it (the pack file's "scene"); a text
+ * of the code is a string the game shows and never uses as a name, by RQ MOD's own walk of the code
+ * (rq_texts_walk.c). */
+struct lang_scene {
+	int fn;
+	const char *name;     /* the function's name, UTF-8: a pack file's "scene" */
+	const char *file;     /* its source file, or "" */
+	int first, n;         /* its lines in lang_line, in the code's order */
+	int keys;             /* its lines' keys, each once (a line said twice is translated once) */
+	int to_do;            /* those with English words in them */
+	int scene;            /* scenes.c's scene of the same function, or -1 */
+	int first_msg;
+};
+struct lang_line {
+	int msg;              /* its message in the .ain */
+	int scene;            /* in lang_scene */
+	uint64_t key;
+	const char *en;       /* its English, UTF-8, as rq.game.texts gives it */
+	int same_as;          /* an earlier line of its scene with its key, or -1 */
+	int page;             /* its page in scenes.c's scene (from 1), or 0 */
+	int32_t face;         /* its page's face: 0 none (narration), -1 worked out by the code */
+	bool words;           /* it has English words (a line of dots or signs is not translated) */
+};
+struct lang_text {
+	uint64_t key;
+	const char *en;
+	int places;           /* the places of the code that show it */
+	int elsewhere;        /* places of the same string that are names or not shown: they stay English */
+	int fn;               /* the first function that shows it */
+	const char *fn_name;
+	const char *file;     /* that function's source file, or "" */
+	bool words;
+};
+struct lang_stats {
+	bool read;
+	int scenes, lines, keys, lines_to_do;
+	int outside;          /* messages no function holds (RQ MOD takes them from a pack's texts) */
+	int texts, texts_to_do;
+	int places, shown, names;   /* the code's strings, as RQ MOD's walk sees them */
+	double ms;            /* the code read and walked */
+	char error[256];
+};
+const struct lang_stats *lang_read(void);   /* once: the .ain read again as the game holds it */
+int lang_nscenes(void);
+const struct lang_scene *lang_scene(int i);
+int lang_scene_find(const char *name);       /* by its function's name (UTF-8), or -1 */
+int lang_scene_of_function(int fn);
+int lang_nlines(void);
+const struct lang_line *lang_line(int i);
+int lang_line_find(int scene, uint64_t key); /* a scene's first line with the key, or -1 */
+int lang_ntexts(void);
+const struct lang_text *lang_text(int i);
+int lang_text_find(uint64_t key);
+uint64_t lang_key(const char *bytes, size_t n);   /* of the game's bytes */
+uint64_t lang_key_of(const char *utf8);           /* of a text in UTF-8, through RQ MOD's conversion; 0 when it cannot be */
+void lang_key_hex(uint64_t key, char out[17]);
+bool lang_key_parse(const char *s, uint64_t *key);
+/* A text in the game's bytes as RQ MOD converts a pack's (Shift JIS and its added letters), to free;
+ * NULL when a character cannot be held, its code point in *bad. */
+char *lang_game_bytes(const char *utf8, size_t *n, uint32_t *bad);
+bool lang_same_codes(const char *a, const char *b);   /* the same format codes (%d, %s) in order */
+bool lang_has_words(const char *s);                   /* an English letter in it */
 
 /* ---- a game scene as a scene file of RQ MOD's (scene_export.c, scene_file.c) ---- */
 

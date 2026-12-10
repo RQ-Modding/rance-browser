@@ -433,6 +433,18 @@ to start from.
   a release's `ms` after `wait`.
 - The 3D renderer's copies are RQ MOD 2.87.0's, which can draw the 3D wider for a wide game window;
   the browser's views are never drawn wider (`gfx_wide_3d_plan` answers no), so they draw as before.
+- **The game's text for a translation** (`rance_core`'s `lang.c`, for RQ Scene Editor's Translate
+  mode): Rance Quest's lines and the texts its code shows, keyed as RQ MOD 2.90.0's language packs
+  key them. The game's `.ain` is read again as the game holds it (not turned into UTF-8 first) and
+  walked by a copy of RQ MOD's own walk of the code's texts (`rq_texts_walk.c`, in `COPIES`), so a
+  key is the one RQ MOD gives: FNV-1a 64 of the English in the game's Shift JIS, a line under the
+  function that holds it, a text where the code shows it. Each scene (a function holding lines) with
+  its lines, page, face and what is left to do, each shown text with its places and the places that
+  use it as a name; `lang_game_bytes` gives a text in the game's bytes through a copy of RQ MOD's
+  added letters (`rq_letters.c`, in `COPIES`), naming the first character the game cannot hold.
+  `scenes_set_text` reads a scene's steps with other texts in its lines' places (a translation's), so
+  a page and an export show them. Costs: nothing until asked; the game's text read in 76 to 85 ms,
+  about 32 MB kept. Rance Browser's own tabs do not use it.
 
 ## 1.4.1 (not released)
 

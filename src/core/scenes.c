@@ -263,6 +263,23 @@ const struct scene_line *scene_lines(void)
 	return S.lines;
 }
 
+/* A text in the place of the game's for each message the steps read (RQ Scene Editor's translation),
+ * or NULL. */
+static const char *(*text_hook)(int msg, void *ud);
+static void *text_hook_ud;
+
+void scenes_set_text(const char *(*text)(int msg, void *ud), void *ud)
+{
+	text_hook = text;
+	text_hook_ud = ud;
+}
+
+static const char *step_message(int msg)
+{
+	const char *t = text_hook ? text_hook(msg, text_hook_ud) : NULL;
+	return t ? t : scene_message(msg);
+}
+
 const char *scene_message(int msg)
 {
 	struct ain *ain = code_ain();
@@ -1542,7 +1559,7 @@ static void walk(struct sw *w)
 		}
 		case _MSG: {
 			int m = at32(arg);
-			text_add(w, scene_message(m));
+			text_add(w, step_message(m));
 			if (w->msg0 < 0)
 				w->msg0 = m;
 			w->msg1 = m;

@@ -111,8 +111,21 @@ uint64_t lang_key_of(const char *utf8)
 	return k;
 }
 
+#include <ctype.h>
+/* "90% with" is prose. Keep isolated conversions such as "% d", widths,
+ * and all codes without a preceding digit. A word may start with an
+ * accented letter (UTF-8 in the editor, game bytes at runtime). */
+static bool percent_in_prose(const char *start, const char *pct)
+{
+	if (pct == start || pct[-1] < '0' || pct[-1] > '9' || pct[1] != ' ')
+		return false;
+	const unsigned char *word = (const unsigned char *)pct + 2;
+	return (isalpha(word[0]) || word[0] >= 128)
+	    && (isalpha(word[1]) || word[1] >= 128);
+}
+
 /* The format codes in order, as RQ MOD compares them (%d, %s; %% none). */
-static char next_code(const char **pp)
+static char next_code(const char *start, const char **pp, bool prose)
 {
 	const char *p = *pp;
 	while (*p) {
@@ -122,6 +135,8 @@ static char next_code(const char **pp)
 			p++;
 			continue;
 		}
+		if (prose && percent_in_prose(start, p - 1))
+			continue;
 		const char *x = p;
 		while (*x && strchr("-+ #0123456789.", *x))
 			x++;
@@ -134,15 +149,21 @@ static char next_code(const char **pp)
 	return 0;
 }
 
-bool lang_same_codes(const char *a, const char *b)
+static bool compare_codes(const char *a, const char *b, bool prose)
 {
+	const char *sa = a, *sb = b;
 	for (;;) {
-		char ca = next_code(&a), cb = next_code(&b);
+		char ca = next_code(sa, &a, prose), cb = next_code(sb, &b, prose);
 		if (ca != cb)
 			return false;
 		if (!ca)
 			return true;
 	}
+}
+
+bool lang_same_codes(const char *a, const char *b)
+{
+	return compare_codes(a, b, false) || compare_codes(a, b, true);
 }
 
 bool lang_has_words(const char *s)

@@ -2,7 +2,7 @@
 
 Each version, newest first. A version in RQ MOD's package is named in RQ MOD's own CHANGELOG.
 
-## 1.5.0 (not released)
+## 1.5.0 (2026-12-21)
 
 A model or a room of a mod's own opened and checked as RQ MOD reads it, the game's models read back
 so, and the export's files kept whole through Blender; the game's tables in the Data tab and Rance
